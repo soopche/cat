@@ -16,7 +16,9 @@ import {
   RUSSIAN_ALPHABET,
   WORDS_BY_LETTER,
   getNextCustomSprintLetter,
-  matchesRussianTypedChar
+  matchesRussianTypedChar,
+  RIDDLES_DATA,
+  pickNextNonRepeatingRiddle
 } from './words';
 
 test('getCatLevelFromXp and getCatXpProgressInfo handle 7300 XP as master progressing toward 12000 XP cosmic', () => {
@@ -156,5 +158,26 @@ test('matchesRussianTypedChar handles Cyrillic, Ё/Е equivalence, and physical 
   assert.equal(matchesRussianTypedChar('[', 'Х', 'BracketLeft'), true);
   assert.equal(matchesRussianTypedChar(';', 'Ж', 'Semicolon'), true);
   assert.equal(matchesRussianTypedChar('b', 'А', 'KeyB'), false);
+});
+
+test('RIDDLES_DATA has 90 offline simple riddles and pickNextNonRepeatingRiddle cycles without immediate repeats', () => {
+  assert.equal(RIDDLES_DATA.length, 90);
+  const uniqueAnswers = new Set(RIDDLES_DATA.map(r => r.answer));
+  assert.equal(uniqueAnswers.size, 90);
+
+  let seen: number[] = [];
+  const pickedSet = new Set<number>();
+  for (let i = 0; i < RIDDLES_DATA.length; i++) {
+    const res = pickNextNonRepeatingRiddle(seen, RIDDLES_DATA.length);
+    assert.equal(pickedSet.has(res.nextIndex), false, `Riddle index ${res.nextIndex} repeated before cycle end`);
+    pickedSet.add(res.nextIndex);
+    seen = res.updatedSeenIndices;
+  }
+  assert.equal(pickedSet.size, 90);
+
+  // Next pick after completing all 90 resets cycle and does not repeat the 90th riddle immediately
+  const lastOfFirstCycle = seen[seen.length - 1];
+  const firstOfSecondCycle = pickNextNonRepeatingRiddle(seen, RIDDLES_DATA.length);
+  assert.notEqual(firstOfSecondCycle.nextIndex, lastOfFirstCycle);
 });
 

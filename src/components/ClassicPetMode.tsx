@@ -36,6 +36,7 @@ import {
   formatSyllables,
   RIDDLES_DATA,
   RiddleItem,
+  pickNextNonRepeatingRiddle,
   SPORT_EXERCISES,
   SportExercise,
   getSportExerciseGrammar,
@@ -392,9 +393,31 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
   }, [questAnnounceMessage, onClearQuestAnnounce]);
 
+  // Track seen riddle indices in localStorage so riddles don't repeat until all 90 have been shown
+  const seenRiddleIndicesRef = useRef<number[] | null>(null);
+  if (seenRiddleIndicesRef.current === null) {
+    try {
+      const raw = localStorage.getItem('typecat_seen_riddles_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      seenRiddleIndicesRef.current = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      seenRiddleIndicesRef.current = [];
+    }
+  }
+
   // Activity 1: Riddle (Загадки - каждое 6-е слово или по кнопке)
   const triggerRiddle = useCallback(() => {
-    const riddle = RIDDLES_DATA[Math.floor(Math.random() * RIDDLES_DATA.length)];
+    const { riddle, updatedSeenIndices } = pickNextNonRepeatingRiddle(
+      seenRiddleIndicesRef.current || [],
+      RIDDLES_DATA.length
+    );
+    seenRiddleIndicesRef.current = updatedSeenIndices;
+    try {
+      localStorage.setItem('typecat_seen_riddles_v1', JSON.stringify(updatedSeenIndices));
+    } catch {
+      // ignore
+    }
+
     setActivityType('riddle');
     setActiveRiddle(riddle);
     setActiveSportExercise(null);

@@ -1,17 +1,19 @@
 import React from 'react';
-import { 
-  HelpCircle, 
-  X, 
-  Cat, 
-  Zap, 
-  Target, 
-  BookmarkCheck, 
-  Gift, 
-  MessageCircle, 
-  RotateCcw, 
-  Shirt, 
-  Mail,
-  Crown
+import {
+  HelpCircle,
+  X,
+  Cat,
+  Zap,
+  Target,
+  BookmarkCheck,
+  Gift,
+  MessageCircle,
+  Shirt,
+  Crown,
+  Users,
+  GraduationCap,
+  Trophy,
+  Keyboard
 } from 'lucide-react';
 
 interface HelpModalProps {
@@ -23,122 +25,162 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 animate-fade-in">
-      <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-200 relative max-h-[85vh] overflow-y-auto">
+    <div
+      translate="no"
+      className="notranslate fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 animate-fade-in"
+    >
+      <div className="bg-white rounded-3xl p-5 sm:p-6 max-w-2xl w-full shadow-2xl border border-slate-200 relative max-h-[88vh] overflow-y-auto">
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 bg-slate-100 rounded-full hover:bg-slate-200 text-slate-500 transition"
+          aria-label="Закрыть справку"
+          className="absolute top-4 right-4 p-2 bg-slate-100 rounded-full hover:bg-slate-200 text-slate-500 transition cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2.5 mb-4">
-          <div className="w-10 h-10 rounded-2xl bg-amber-400 text-white flex items-center justify-center shadow-md">
+        <div className="flex items-center gap-3 mb-4 pr-8">
+          <div className="w-11 h-11 rounded-2xl bg-amber-400 text-white flex items-center justify-center shadow-md flex-shrink-0">
             <HelpCircle className="w-6 h-6" />
           </div>
           <div>
             <h2 className="text-xl font-black text-slate-800">
-              Как играть в Тайпинг-Котик
+              Как играть в «Тайпинг-Котик»
             </h2>
-            <p className="text-xs text-slate-500">Памятка для юных мастеров печати и родителей</p>
+            <p className="text-xs text-slate-500">
+              Понятная памятка для новых игроков, детей, родителей и учителей
+            </p>
           </div>
         </div>
 
-        <div className="space-y-3.5 text-xs sm:text-sm text-slate-700">
-          
-          {/* Level growth & stat system */}
-          <div className="p-3 bg-purple-50 rounded-2xl border border-purple-200 flex items-start gap-3">
-            <Crown className="w-5 h-5 text-purple-600 flex-shrink-0 mt-0.5" />
+        <div className="space-y-3 text-xs sm:text-sm text-slate-700 leading-relaxed">
+          {/* Study Mode (Teacher & Student) */}
+          <div className="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-start gap-3">
+            <GraduationCap className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
             <div>
-              <b className="text-purple-950 block mb-0.5">🌟 Долгий рост питомца и честные шкалы</b>
-              • Чтобы заполнить шкалу (сытость, радость, чистота и др.) до 100%, нужно напечатать <b>15 слов в этой категории</b>.<br />
-              • Каждую минуту все показатели питомца уменьшаются на <b>2%</b> от максимума.<br />
-              • Уровни и сложность: <b>Малыш</b> (строго 3 буквы, одно слово) → <b>Котёнок</b> (4–5 букв) → <b>Подросток</b> (5–7 букв) → <b>Взрослый</b> (7–10 букв) → <b>Учёный</b> (8+ букв и простые фразы) → <b>Великий Магистр</b> (красивые фразы из 2 слов).
+              <b className="text-emerald-950 block mb-1">
+                🎓 Режим «Учёба» (для учителя или родителя с ребёнком)
+              </b>
+              • Нажми кнопку <b>«Учёба»</b> в верхней панели: взрослый нажимает <b>«Создать комнату учителя»</b> (появится код из 2 цифр, например <code>42</code>), а ребёнок на своём устройстве вводит этот код и нажимает <b>«Войти к учителю»</b>.<br />
+              • <b>Учитель в реальном времени видит всё</b>, что делает ребёнок: текущее слово и набираемые буквы, количество слов за день и всего, уровень котика, выполненные квесты и выученные буквы алфавита.<br />
+              • Учитель может переключать ребёнку режимы, отправлять быстрые <b>уведомления на экран с озвучкой</b> (<i>«Давай быстрее!»</i>, <i>«Молодец, отлично печатаешь!»</i>, <i>«Смотри внимательно на буквы!»</i>) и переписываться в учебном чате.<br />
+              • <b>Двусторонняя голосовая связь как по телефону (Alt + 3)</b>: нажми на кнопку микрофона или клавиши <b>Alt + 3</b>, чтобы говорить голосом вживую — учитель может объяснить задание, а ребёнок так же по <b>Alt + 3</b> может ответить!
             </div>
           </div>
 
-          {/* Reset progress */}
-          <div className="p-3 bg-rose-50 rounded-2xl border border-rose-200 flex items-start gap-3">
-            <RotateCcw className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
+          {/* Co-op Multiplayer & Global Chat */}
+          <div className="p-3.5 bg-indigo-50 rounded-2xl border border-indigo-200 flex items-start gap-3">
+            <Users className="w-5 h-5 text-indigo-600 flex-shrink-0 mt-0.5" />
             <div>
-              <b className="text-rose-950 block mb-0.5">🔄 Сброс роста котика и выбор возраста</b>
-              Возле счётчика опыта есть кнопка <b>«Сброс роста»</b>. Она позволяет обнулить рост питомца и вырастить его заново с самого начала!
-              А если ты уже вырастил котика до конца (Магистр), в шапке появляется <b>«Выбор облика»</b> — котика можно в любой момент переодеть в любой возраст!
+              <b className="text-indigo-950 block mb-1">
+                🤝 Режим «Кооператив», соревнование с другом и «Общий чат»
+              </b>
+              • Нажми <b>«Кооператив»</b> в шапке: можно <b>создать комнату</b> (код из 2 цифр), войти к другу по коду или нажать <b>«Случайный игрок»</b>.<br />
+              • Сразу после открытия кооператива справа от диалога появляется вкладка <b>«Общий чат»</b> с зелёным огоньком. В ней находятся все игроки, зашедшие в кооператив: там можно познакомиться, озвучить любое сообщение кнопкой <b>🔊</b> и одним нажатием <b>«Создать комнату и позвать в чат»</b> пригласить друга к себе!<br />
+              • В одной комнате работают все режимы соревнования: <b>«Скорость текста»</b> и <b>«Марафон слов»</b> начинаются синхронно с обратного отсчёта <b>3, 2, 1</b> (два разноцветных котика бегут к кубку наперегонки!), в <b>«Буквенном спринте»</b> у обоих игроков одинаковые буквы и слова, а вкладка диалога превращается в <b>«Диалог с другом»</b>.
             </div>
           </div>
 
-          {/* Mode 1 */}
-          <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 flex items-start gap-3">
-            <Zap className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+          {/* Game Modes Overview */}
+          <div className="p-3.5 bg-orange-50/80 rounded-2xl border border-orange-200 flex items-start gap-3">
+            <Cat className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
             <div>
-              <b className="text-blue-950 block mb-0.5">1. Режим «Скорость текста»</b>
-              Печатай добрые детские сказки и рассказы. Можно нажать «Генерировать» или загрузить файл `.txt` со своим текстом.
+              <b className="text-orange-950 block mb-1">
+                🐱 1. «Питомец-Котик» (уход, загадки, примеры, зарядка и темы)
+              </b>
+              • Печатай слова, чтобы кормить, мыть, укладывать спать и радовать котика. Чтобы заполнить шкалу до 100%, нужно напечатать 15 слов в этой категории.<br />
+              • В режиме <b>«🎲 Случайный»</b> (или по быстрым кнопкам 🏃 / 🧮 / 🧩 рядом с котиком) котик даёт <b>90 разных простых детских загадок без повторов</b>, математические примеры и весёлую физкульт-зарядку с <b>двойным опытом (2x XP)</b>!<br />
+              • Слева расположен <b>«Шкафчик тем»</b> (Животные, Профессии, Эмоции, Природа, Дом, Тело, Общение), а кнопкой <b>«✍️ Своё»</b> родитель может задать свой список слов для тренировки.
             </div>
           </div>
 
-          {/* Mode 2 */}
-          <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-start gap-3">
-            <Target className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
-            <div>
-              <b className="text-emerald-950 block mb-0.5">2. Режим «Марафон слов»</b>
-              Выбери 10, 25, 50, 100 или задай <b>любое своё число слов</b>! Котик бежит к золотому кубку по мере твоего прогресса.
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Speed Text */}
+            <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 flex items-start gap-2.5">
+              <Zap className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <b className="text-blue-950 block mb-0.5">⚡ 2. «Скорость текста»</b>
+                Печатай добрые сказки и рассказы на скорость после отсчёта <b>3, 2, 1</b>. Можно выбрать новую сказку или загрузить свой файл <code>.txt</code>.
+              </div>
+            </div>
+
+            {/* Word Marathon */}
+            <div className="p-3 bg-teal-50 rounded-2xl border border-teal-200 flex items-start gap-2.5">
+              <Target className="w-5 h-5 text-teal-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <b className="text-teal-950 block mb-0.5">🏁 3. «Марафон слов»</b>
+                Выбери 10, 25, 50, 100 или своё число слов. Нажми старт (отсчёт <b>3, 2, 1</b>) — котик бежит по дорожке к золотому кубку!
+              </div>
+            </div>
+
+            {/* Letter Sprint */}
+            <div className="p-3 bg-purple-50 rounded-2xl border border-purple-200 flex items-start gap-2.5">
+              <BookmarkCheck className="w-5 h-5 text-purple-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <b className="text-purple-950 block mb-0.5">🔤 4. «Буквенный спринт»</b>
+                Два формата: <b>«Случайные буквы»</b> и <b>«Выбор букв (учим алфавит)»</b> — выбери нужные буквы (например: А, О, Д), число слов и время, чтобы учить конкретные буквы!
+              </div>
+            </div>
+
+            {/* Cat Chat & Friend Chat */}
+            <div className="p-3 bg-pink-50 rounded-2xl border border-pink-200 flex items-start gap-2.5">
+              <MessageCircle className="w-5 h-5 text-pink-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <b className="text-pink-950 block mb-0.5">💬 5. «Диалог с котиком / другом»</b>
+                Общайся с говорящим котиком или с другом по комнате. Любое сообщение (и своё, и чужое) можно озвучить кнопкой <b>🔊</b> или по <b>Alt + 1</b>!
+              </div>
             </div>
           </div>
 
-          {/* Mode 3 */}
-          <div className="p-3 bg-purple-50 rounded-2xl border border-purple-200 flex items-start gap-3">
-            <BookmarkCheck className="w-5 h-5 text-purple-600 flex-shrink-0 mt-0.5" />
+          {/* Growth, Wardrobe, Quests & Reward */}
+          <div className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 flex items-start gap-3">
+            <Crown className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
             <div>
-              <b className="text-purple-950 block mb-0.5">3. Режим «Буквенный спринт»</b>
-              Котик случайно предлагает букву. Напечатай заданное число слов на эту букву, чтобы открыть следующую букву, пока не истечёт таймер!
+              <b className="text-amber-950 block mb-1">
+                👑 Рост котика (7 ступеней), «Рост и облик», «Квесты» и «Награда»
+              </b>
+              • Котик растёт от <b>Малыша</b> (короткие слова из 3 букв) до <b>Котёнка, Подростка, Взрослого, Учёного, Мудреца</b> и <b>Космического Императора (12 000 XP)</b>.<br />
+              • Нажми кнопку <b>«Рост и облик»</b> <Shirt className="w-3.5 h-3.5 inline text-purple-600" /> под полоской опыта, чтобы посмотреть все ступени роста, сменить возраст котика (уже открытые ступени доступны сразу!) или сбросить прогресс.<br />
+              • В разделе <b>«Квесты»</b> <Trophy className="w-3.5 h-3.5 inline text-purple-600" /> тебя ждут 6 ежедневных заданий и 30 долгих квестов (включая изучение 10 букв и всех 33 букв русского алфавита!).<br />
+              • Кнопка <b>«Награда»</b> <Gift className="w-3.5 h-3.5 inline text-amber-600" /> копит секунды отдыха за каждое напечатанное слово во всех режимах — потом можно включить большой таймер для отдыха или мультиков!
             </div>
           </div>
 
-          {/* Mode 4 */}
-          <div className="p-3 bg-pink-50 rounded-2xl border border-pink-200 flex items-start gap-3">
-            <MessageCircle className="w-5 h-5 text-pink-600 flex-shrink-0 mt-0.5" />
-            <div>
-              <b className="text-pink-950 block mb-0.5">4. Режим «Диалог с котиком»</b>
-              Печатай котику любые фразы и вопросы. Котик отвечает, расспрашивает о тебе, твоих любимых играх и друзьях. История диалога сохраняется!
-            </div>
-          </div>
-
-          {/* Cabinet: Communication */}
-          <div className="p-3 bg-amber-50 rounded-2xl border border-amber-200 flex items-start gap-3">
-            <Cat className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-            <div>
-              <b className="text-amber-950 block mb-0.5">💬 Раздел «Общение» в шкафчике</b>
-              Слева в шкафчике добавлен раздел разговорных слов и фраз: *«Привет»*, *«Как дела»*, *«Спасибо»*, *«Сколько тебе лет?»*, *«Погода отличная»* и более 40 других выражений!
-            </div>
-          </div>
-
-          {/* Reward trainer */}
-          <div className="p-3 bg-orange-50 rounded-2xl border border-orange-200 flex items-start gap-3">
-            <Gift className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
-            <div>
-              <b className="text-orange-950 block mb-0.5">🎁 Тренировка за награду (во всех режимах!)</b>
-              Включи кнопку «Награда» — теперь <b>каждое слово во всех режимах</b> (марафон слов, тексты, буквы, диалог с котиком и уход за питомцем) увеличивает время отдыха. Накопив минуты, включай большой таймер для мультиков или игр!
-            </div>
-          </div>
-
+          {/* Hotkeys */}
           <div className="pt-2 border-t border-slate-200">
-            <h4 className="font-bold text-slate-800 mb-2">Горячие клавиши (Hotkeys):</h4>
+            <h4 className="font-black text-slate-800 mb-2 flex items-center gap-1.5">
+              <Keyboard className="w-4 h-4 text-indigo-600" />
+              <span>Удобные горячие клавиши:</span>
+            </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700"><b>Alt + 1</b>: Озвучить слово / последнее сообщение в диалоге</span>
-              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700"><b>Alt + 2</b>: Озвучить котика</span>
-              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700"><b>Alt + 3</b>: Записать свой голос (микрофон)</span>
-              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700"><b>Alt + 4</b>: Написать слово сначала</span>
-              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700"><b>Enter</b>: Следующее слово</span>
-              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700"><b>Esc</b>: Сброс ввода</span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Alt + 1</b>: Озвучить текущее слово (в питомце, марафоне, спринте) или последнее сообщение в чате
+              </span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Alt + 2</b>: Озвучить фразу котика
+              </span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Alt + 3</b>: Включить/выключить живой микрофон в режиме «Учёба» (или записать голос для слова в питомце)
+              </span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Alt + 4</b>: Начать ввод текущего слова сначала
+              </span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Enter</b>: Отправить сообщение в чате / подтвердить слово
+              </span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Esc</b>: Быстрый сброс набранных букв
+              </span>
             </div>
           </div>
         </div>
 
         <button
+          type="button"
           onClick={onClose}
-          className="w-full mt-4 py-2.5 bg-slate-900 text-white rounded-2xl font-bold text-xs hover:bg-slate-800 transition"
+          className="w-full mt-4 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-2xl font-black text-xs sm:text-sm shadow-md transition active:scale-98 cursor-pointer"
         >
-          Понятно, вперёд играть!
+          Понятно, вперёд играть! 🐾
         </button>
       </div>
     </div>

@@ -631,7 +631,6 @@ export default function App() {
     if (foundNew) {
       if (soundEnabled) {
         playSuccessFanfare();
-        speakRussianText("Ты выполнил квест! Забери награду!");
       }
       setQuestAnnounceMessage("Ты выполнил квест, забери награду! 🎯");
     }

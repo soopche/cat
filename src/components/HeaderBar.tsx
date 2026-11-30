@@ -42,6 +42,7 @@ interface HeaderBarProps {
   isRewardMode: boolean;
   rewardSeconds?: number;
   sessionWordCount?: number;
+  rewardGoalWords?: number;
   streakDays: number;
   isCoopOpen?: boolean;
   coopRoomCode?: string | null;
@@ -75,6 +76,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   isRewardMode,
   rewardSeconds = 0,
   sessionWordCount = 0,
+  rewardGoalWords = 200,
   streakDays,
   isCoopOpen = false,
   coopRoomCode = null,
@@ -317,27 +319,33 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           {/* Reward trainer button */}
           <button
             type="button"
+            data-testid="header-reward-btn"
             onClick={onToggleReward}
-            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm border active:scale-95 ${
+            className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm border active:scale-95 cursor-pointer ${
               isRewardMode
-                ? 'bg-amber-500 text-white border-amber-600 animate-pulse ring-2 ring-amber-300'
-                : rewardSeconds > 0
+                ? 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-300'
+                : sessionWordCount >= rewardGoalWords
+                ? 'bg-emerald-100 text-emerald-900 border-emerald-400 hover:bg-emerald-200'
+                : rewardSeconds > 0 || sessionWordCount > 0
                 ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
                 : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
             }`}
-            title={
-              isRewardMode
-                ? 'Режим награды включен! Идёт накопление времени отдыха за каждое слово во всех режимах. Нажми, чтобы использовать отдых или завершить.'
-                : rewardSeconds > 0
-                ? `Накоплено ${formatTimerClock(rewardSeconds)} отдыха! Нажми, чтобы начать тренировку или использовать отдых.`
-                : 'Тренировка за награду: включи, чтобы каждое слово во всех режимах копило минуты отдыха!'
-            }
+            title={`Награда и цель на сегодня: ${sessionWordCount} из ${rewardGoalWords} слов (отдых: ${formatTimerClock(rewardSeconds)}). Нажми, чтобы проверить прогресс, задать цель слов или включить таймер отдыха!`}
           >
-            <Gift className={`w-4 h-4 ${isRewardMode ? 'text-white' : 'text-amber-600'}`} />
+            <Gift className={`w-4 h-4 ${isRewardMode ? 'text-white' : sessionWordCount >= rewardGoalWords ? 'text-emerald-600' : 'text-amber-600'}`} />
             <span>
-              Награда
-              {rewardSeconds > 0 ? `: ${formatTimerClock(rewardSeconds)}` : ''}
+              Награда ({sessionWordCount}/{rewardGoalWords})
+              {rewardSeconds > 0 ? ` • ${formatTimerClock(rewardSeconds)}` : ''}
             </span>
+            {sessionWordCount >= rewardGoalWords && (
+              <span
+                data-testid="reward-goal-reached-badge"
+                className="absolute -top-1 -right-1 flex h-3 w-3"
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border-2 border-white"></span>
+              </span>
+            )}
           </button>
 
           {/* Sound toggle */}

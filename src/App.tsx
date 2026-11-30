@@ -75,7 +75,11 @@ import {
   CAT_STAGE_THRESHOLDS,
   parseLearnedAlphabetLetters,
   addLearnedAlphabetLetter,
-  mergeLearnedAlphabetLetters
+  mergeLearnedAlphabetLetters,
+  DEFAULT_DAILY_REWARD_GOAL,
+  REWARD_GOAL_PRESETS,
+  sanitizeRewardGoalWords,
+  evaluateDailyRewardGoal
 } from './data/quests';
 import {
   MqttCoopRoomManager,
@@ -215,6 +219,8 @@ function loadInitialLocalSave(): InitialLocalSave {
       highAccuracyTexts: Number(savedCounters.highAccuracyTexts || 0),
       recordsSaved: Number(savedCounters.recordsSaved || (Array.isArray(parsed.localRecords) ? parsed.localRecords.length : 0)),
       learnedAlphabetLetters: typeof savedCounters.learnedAlphabetLetters === 'string' ? savedCounters.learnedAlphabetLetters : '',
+      rewardGoalWords: sanitizeRewardGoalWords(savedCounters.rewardGoalWords),
+      rewardGoalCelebrated: isSameCounterDay ? Number(savedCounters.rewardGoalCelebrated || 0) : 0,
     };
 
     // Check if user entered today or on a different day:
@@ -295,12 +301,27 @@ export default function App() {
   const [kbScale, setKbScale] = useState<number>(initialSave.kbScale);
   const [isMobileMode, setIsMobileMode] = useState<boolean>(false);
 
-  // Reward Workout Mode
+  // Reward Workout Mode (persists today's word count across page refreshes via questCounters.dailyWords)
   const [isRewardMode, setIsRewardMode] = useState<boolean>(false);
   const [rewardSeconds, setRewardSeconds] = useState<number>(initialSave.rewardSeconds);
-  const [sessionWordCount, setSessionWordCount] = useState<number>(0);
   const [isRewardTimerActive, setIsRewardTimerActive] = useState<boolean>(false);
   const [isTimerRunning, setIsTimerRunning] = useState<boolean>(false);
+  const [customGoalInput, setCustomGoalInput] = useState<string>(
+    String(sanitizeRewardGoalWords(initialSave.questCounters.rewardGoalWords))
+  );
+  const [rewardGoalCelebrationBanner, setRewardGoalCelebrationBanner] = useState<string | null>(null);
+
+  const sessionWordCount = questCounters.dailyWords;
+  const rewardGoalWords = sanitizeRewardGoalWords(questCounters.rewardGoalWords);
+  const rewardGoalInfo = useMemo(
+    () =>
+      evaluateDailyRewardGoal({
+        dailyWords: questCounters.dailyWords,
+        goalWords: questCounters.rewardGoalWords,
+        alreadyCelebrated: Boolean(questCounters.rewardGoalCelebrated),
+      }),
+    [questCounters.dailyWords, questCounters.rewardGoalWords, questCounters.rewardGoalCelebrated]
+  );
 
   // Lazy MQTT Co-op & Study Multiplayer State (100% idle until user clicks "Кооператив" or "Учёба")
   const selfPlayerId = useMemo(() => getOrCreateSessionPlayerId(), []);
@@ -315,8 +336,8 @@ export default function App() {
   const [coopSharedConfig, setCoopSharedConfig] = useState<CoopGameConfig | null>(null);
   const [coopRoundTrigger, setCoopRoundTrigger] = useState<number>(0);
   const [coopChatMessages, setCoopChatMessages] = useState<CoopChatMessageItem[]>([]);
-  const [coopSessionWords, setCoopSessionWords] = useState<number>(0);
-  const [coopSessionRewardSec, setCoopSessionRewardSec] = useState<number>(0);
+  const [coopSessionWords, setCoopSessionWords] = useState<number>(initialSave.questCounters.dailyWords);
+  const [coopSessionRewardSec, setCoopSessionRewardSec] = useState<number>(initialSave.rewardSeconds);
   const [recentCompletedWords, setRecentCompletedWords] = useState<string[]>([]);
   const [isMicTalking, setIsMicTalking] = useState<boolean>(false);
   const [micVolumePercent, setMicVolumePercent] = useState<number>(0);
@@ -512,6 +533,13 @@ export default function App() {
               snap.questCounters.learnedAlphabetLetters,
               typeof cc.learnedAlphabetLetters === 'string' ? cc.learnedAlphabetLetters : ''
             ),
+            rewardGoalWords: sanitizeRewardGoalWords(
+              snap.questCounters.rewardGoalWords ?? cc.rewardGoalWords ?? DEFAULT_DAILY_REWARD_GOAL
+            ),
+            rewardGoalCelebrated: Math.max(
+              Number(snap.questCounters.rewardGoalCelebrated || 0),
+              cloudSameDay ? Number(cc.rewardGoalCelebrated || 0) : 0
+            ),
           };
 
           setXp(mergedXp);
@@ -611,30 +639,19 @@ export default function App() {
   );
 
   useEffect(() => {
-    let foundNew = false;
     const newlyUnlockedIds: string[] = [];
 
     for (const ach of achievements) {
       if (ach.isUnlocked && !knownUnlockedRef.current.has(ach.id)) {
         knownUnlockedRef.current.add(ach.id);
         newlyUnlockedIds.push(ach.id);
-        if (!ach.isClaimed) {
-          foundNew = true;
-        }
       }
     }
 
     if (newlyUnlockedIds.length > 0) {
       setUnlockedQuestIds(prev => Array.from(new Set([...prev, ...newlyUnlockedIds])));
     }
-
-    if (foundNew) {
-      if (soundEnabled) {
-        playSuccessFanfare();
-      }
-      setQuestAnnounceMessage("Ты выполнил квест, забери награду! 🎯");
-    }
-  }, [achievements, soundEnabled]);
+  }, [achievements]);
 
   // Auto save to localStorage (always, including Guest mode) & Firestore (when logged in and hydrated)
   useEffect(() => {
@@ -880,10 +897,27 @@ export default function App() {
       const isSport = act === 'sport' || cat === 'SPORT';
       const isBrainOrSport = isRiddle || isMath || isSport;
 
+      const nextDailyWords = (sameDay ? prev.dailyWords : 0) + wordsCount;
+      const goalTarget = sanitizeRewardGoalWords(prev.rewardGoalWords);
+      const prevCelebrated = sameDay ? Number(prev.rewardGoalCelebrated || 0) : 0;
+      const justReachedDailyGoal = nextDailyWords >= goalTarget && prevCelebrated === 0;
+
+      if (justReachedDailyGoal) {
+        const praiseText = `Молодец! Ты напечатал ${goalTarget} слов! Можешь отдыхать!`;
+        setTimeout(() => {
+          launchBigCelebration();
+          if (soundEnabledRef.current) {
+            playSuccessFanfare();
+            speakRussianText(praiseText);
+          }
+          setRewardGoalCelebrationBanner(`🎉 ${praiseText} 🍿`);
+        }, 50);
+      }
+
       return {
         ...prev,
         dailyDate: todayStr,
-        dailyWords: (sameDay ? prev.dailyWords : 0) + wordsCount,
+        dailyWords: nextDailyWords,
         dailyFeedings: (sameDay ? prev.dailyFeedings : 0) + (isFeed ? 1 : 0),
         dailyCareActions: (sameDay ? prev.dailyCareActions : 0) + (isCare ? 1 : 0),
         dailyRiddlesMathSport: (sameDay ? prev.dailyRiddlesMathSport : 0) + (isBrainOrSport ? 1 : 0),
@@ -899,6 +933,8 @@ export default function App() {
         totalWashings: prev.totalWashings + (isClean ? 1 : 0),
         totalSleeps: prev.totalSleeps + (isSleep ? 1 : 0),
         totalPlays: prev.totalPlays + (isPlay ? 1 : 0),
+        rewardGoalWords: goalTarget,
+        rewardGoalCelebrated: justReachedDailyGoal ? 1 : prevCelebrated,
       };
     });
 
@@ -906,7 +942,6 @@ export default function App() {
     const earnedSeconds = secPerWord * wordsCount;
 
     if (isRewardMode) {
-      setSessionWordCount(c => c + wordsCount);
       setRewardSeconds(s => s + earnedSeconds);
     }
 
@@ -1543,17 +1578,22 @@ export default function App() {
     };
   }, [isTimerRunning, rewardSeconds, soundEnabled]);
 
+  const handleSetRewardGoalWords = useCallback((nextGoal: number) => {
+    const cleanGoal = sanitizeRewardGoalWords(nextGoal);
+    setCustomGoalInput(String(cleanGoal));
+    setQuestCounters(prev => {
+      const alreadyReached = prev.dailyWords >= cleanGoal;
+      return {
+        ...prev,
+        rewardGoalWords: cleanGoal,
+        rewardGoalCelebrated: alreadyReached ? 1 : 0,
+      };
+    });
+  }, []);
+
   const handleToggleRewardWorkout = () => {
-    if (isRewardMode) {
-      setIsRewardMode(false);
-      if (rewardSeconds > 0) {
-        setIsRewardTimerActive(true);
-      }
-    } else {
-      setIsRewardMode(true);
-      setIsRewardTimerActive(false);
-      if (soundEnabled) playSuccessFanfare();
-    }
+    setCustomGoalInput(String(rewardGoalWords));
+    setIsRewardTimerActive(prev => !prev);
   };
 
   const formatTimerClock = (seconds: number) => {
@@ -1578,52 +1618,197 @@ export default function App() {
         </div>
       )}
 
-      {/* Screen Time Reward Overlay */}
+      {/* Daily Word Goal Celebration Toast Banner */}
+      {rewardGoalCelebrationBanner && (
+        <div
+          data-testid="reward-goal-celebration-banner"
+          className="fixed top-6 z-50 max-w-xl w-[92%] bg-gradient-to-r from-emerald-500 via-teal-500 to-amber-500 text-white font-black px-6 py-4 rounded-3xl shadow-2xl border-2 border-white flex items-center justify-between gap-3 animate-bounce"
+        >
+          <div className="flex items-center gap-3 text-sm sm:text-base">
+            <span className="text-2xl">🏆</span>
+            <span>{rewardGoalCelebrationBanner}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setRewardGoalCelebrationBanner(null);
+                setIsRewardTimerActive(true);
+              }}
+              className="px-3 py-1.5 bg-white text-emerald-900 rounded-xl text-xs font-black shadow hover:bg-emerald-50 transition cursor-pointer"
+            >
+              Открыть награду 🎁
+            </button>
+            <button
+              type="button"
+              onClick={() => setRewardGoalCelebrationBanner(null)}
+              className="px-2.5 py-1.5 bg-black/20 hover:bg-black/30 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Screen Time Reward & Daily Word Goal Overlay */}
       {isRewardTimerActive && (
-        <div className="fixed inset-0 bg-slate-900/90 backdrop-blur-md z-50 flex flex-col items-center justify-center text-white p-6 animate-fade-in">
-          <div className="text-center max-w-md">
-            <span className="text-6xl block mb-2 animate-bounce">🎁</span>
-            <h2 className="text-3xl sm:text-4xl font-black mb-2 text-amber-400 tracking-tight">
-              ВРЕМЯ НАГРАДЫ!
+        <div
+          data-testid="reward-modal-overlay"
+          className="fixed inset-0 bg-slate-900/90 backdrop-blur-md z-50 flex flex-col items-center justify-center text-white p-4 sm:p-6 animate-fade-in overflow-y-auto"
+        >
+          <div className="text-center max-w-lg w-full bg-slate-800/80 border border-slate-700 rounded-3xl p-5 sm:p-6 shadow-2xl">
+            <span className="text-5xl block mb-1 animate-bounce">
+              {rewardGoalInfo.isGoalReached ? '🏆' : '🎁'}
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black mb-1 text-amber-400 tracking-tight">
+              НАГРАДА И ЦЕЛЬ НА СЕГОДНЯ
             </h2>
-            <p className="text-sm text-slate-300 mb-6">
-              Ты заработал экранное время отличной печатью! Включи таймер на время мультиков или отдыха.
+            <p className="text-xs sm:text-sm text-slate-300 mb-4">
+              Все напечатанные за сегодня слова сохраняются даже после обновления страницы, чтобы родители могли проверить тренировку!
             </p>
 
-            {/* Huge Clock */}
-            <div className="text-7xl sm:text-8xl font-mono font-black mb-5 bg-slate-800/90 text-amber-300 px-8 py-5 rounded-3xl shadow-2xl border-4 border-amber-400/80 tracking-wider">
+            {/* Daily Word Goal Card (Parent Inspection & Goal Picker) */}
+            <div className="bg-slate-900/80 border-2 border-amber-400/50 rounded-2xl p-4 mb-4 text-left">
+              <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                <span className="text-xs sm:text-sm font-black text-amber-300 uppercase tracking-wide">
+                  🎯 Цель слов на сегодняшнюю тренировку:
+                </span>
+                <span
+                  data-testid="reward-modal-words-counter"
+                  className="text-base sm:text-lg font-mono font-black bg-amber-400/20 text-amber-300 px-3 py-0.5 rounded-xl border border-amber-400/40"
+                >
+                  {sessionWordCount} / {rewardGoalWords} слов
+                </span>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="w-full h-4 bg-slate-800 rounded-full overflow-hidden border border-slate-700 mb-2.5">
+                <div
+                  className={`h-full transition-all duration-500 rounded-full ${
+                    rewardGoalInfo.isGoalReached
+                      ? 'bg-gradient-to-r from-emerald-400 via-teal-400 to-amber-400'
+                      : 'bg-gradient-to-r from-amber-400 via-orange-500 to-purple-500'
+                  }`}
+                  style={{ width: `${rewardGoalInfo.progressPercent}%` }}
+                />
+              </div>
+
+              {rewardGoalInfo.isGoalReached ? (
+                <div
+                  data-testid="reward-modal-goal-completed-msg"
+                  className="bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-black flex items-center justify-between gap-2 mb-3"
+                >
+                  <span>🎉 Молодец! Ты напечатал {rewardGoalWords} слов! Можешь отдыхать!</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      launchBigCelebration();
+                      if (soundEnabled) {
+                        playSuccessFanfare();
+                        speakRussianText(rewardGoalInfo.praiseText);
+                      }
+                    }}
+                    className="px-2.5 py-1 bg-emerald-400 hover:bg-emerald-300 text-slate-950 rounded-lg text-xs font-black shrink-0 transition cursor-pointer"
+                  >
+                    🔊 Похвала
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-300 font-bold mb-3">
+                  Осталось допечатать ещё <b className="text-amber-300">{rewardGoalInfo.wordsRemaining}</b> слов до выполнения цели и салюта!
+                </p>
+              )}
+
+              {/* Quick Goal Presets + Custom Goal Input */}
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-800">
+                <span className="text-[11px] font-bold text-slate-400">
+                  Выбрать цель слов на сегодня:
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {REWARD_GOAL_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      data-testid={`reward-goal-preset-${preset}`}
+                      onClick={() => handleSetRewardGoalWords(preset)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                        rewardGoalWords === preset
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                      }`}
+                    >
+                      {preset} слов
+                    </button>
+                  ))}
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const parsed = Number(customGoalInput);
+                      if (Number.isFinite(parsed) && parsed >= 10) {
+                        handleSetRewardGoalWords(parsed);
+                      }
+                    }}
+                    className="flex items-center gap-1 ml-auto"
+                  >
+                    <input
+                      type="number"
+                      min={10}
+                      max={2000}
+                      value={customGoalInput}
+                      onChange={(e) => setCustomGoalInput(e.target.value)}
+                      aria-label="Своя цель слов на сегодня"
+                      placeholder="Своя цель..."
+                      className="w-20 px-2.5 py-1 rounded-xl bg-slate-800 border border-slate-600 text-white font-mono font-black text-xs text-center focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                    >
+                      Задать
+                    </button>
+                  </form>
+                </div>
+              </div>
+            </div>
+
+            {/* Huge Clock for Accumulated Rest Time */}
+            <div className="text-xs font-bold text-slate-400 uppercase mb-1">
+              Накопленное время отдыха:
+            </div>
+            <div className="text-5xl sm:text-6xl font-mono font-black mb-4 bg-slate-900/90 text-amber-300 px-6 py-3.5 rounded-3xl shadow-inner border-2 border-amber-400/70 tracking-wider">
               {formatTimerClock(rewardSeconds)}
             </div>
 
             {isCoopRoomActive && coopPartner && (
-              <div className="mb-5 bg-indigo-900/60 border border-indigo-400/40 rounded-2xl px-4 py-2.5 text-xs font-bold text-indigo-100 flex items-center justify-center gap-3 flex-wrap">
+              <div className="mb-4 bg-indigo-900/60 border border-indigo-400/40 rounded-2xl px-4 py-2 text-xs font-bold text-indigo-100 flex items-center justify-center gap-3 flex-wrap">
                 <span>🐾 Друг <b>{coopPartner.name}</b>:</span>
-                <span>Слов за сессию: <b className="text-amber-300">{coopPartner.sessionWordsTotal}</b></span>
+                <span>Слов: <b className="text-amber-300">{coopPartner.sessionWordsTotal}</b></span>
                 <span>•</span>
-                <span>Заработал отдыха: <b className="text-emerald-300 font-mono">+{formatTimerClock(coopPartner.rewardSecondsTotal)}</b></span>
+                <span>Отдых: <b className="text-emerald-300 font-mono">+{formatTimerClock(coopPartner.rewardSecondsTotal)}</b></span>
               </div>
             )}
 
             {/* Timer Controls */}
-            <div className="flex items-center justify-center gap-4 mb-6">
+            <div className="flex items-center justify-center gap-4 mb-5">
               {!isTimerRunning ? (
                 <button
                   type="button"
                   onClick={() => setIsTimerRunning(true)}
                   disabled={rewardSeconds <= 0}
-                  className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 p-5 rounded-full transition transform hover:scale-110 shadow-lg shadow-emerald-900"
+                  className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 p-4 rounded-full transition transform hover:scale-105 shadow-lg shadow-emerald-950 cursor-pointer"
                   title="Запустить таймер отдыха"
                 >
-                  <Play className="w-8 h-8 fill-current" />
+                  <Play className="w-7 h-7 fill-current" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => setIsTimerRunning(false)}
-                  className="bg-amber-500 hover:bg-amber-600 p-5 rounded-full transition transform hover:scale-110 shadow-lg shadow-amber-900"
+                  className="bg-amber-500 hover:bg-amber-600 p-4 rounded-full transition transform hover:scale-105 shadow-lg shadow-amber-950 cursor-pointer"
                   title="Пауза"
                 >
-                  <Pause className="w-8 h-8 fill-current" />
+                  <Pause className="w-7 h-7 fill-current" />
                 </button>
               )}
 
@@ -1633,25 +1818,40 @@ export default function App() {
                   setIsTimerRunning(false);
                   setIsRewardTimerActive(false);
                 }}
-                className="bg-rose-500 hover:bg-rose-600 p-5 rounded-full transition transform hover:scale-110 shadow-lg shadow-rose-900"
-                title="Закрыть"
+                className="bg-rose-500 hover:bg-rose-600 p-4 rounded-full transition transform hover:scale-105 shadow-lg shadow-rose-950 cursor-pointer"
+                title="Закрыть окно награды"
               >
-                <StopCircle className="w-8 h-8" />
+                <StopCircle className="w-7 h-7" />
               </button>
             </div>
 
-            <div className="flex items-center justify-center gap-3 flex-wrap">
+            <div className="flex items-center justify-center gap-2.5 flex-wrap">
               <button
                 type="button"
+                data-testid="start-reward-training-btn"
                 onClick={() => {
                   setIsTimerRunning(false);
                   setIsRewardTimerActive(false);
                   setIsRewardMode(true);
+                  if (soundEnabled) playSuccessFanfare();
                 }}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-bold border border-amber-400/30 transition shadow"
+                className="px-4 py-2.5 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 rounded-xl text-xs sm:text-sm font-black transition shadow-md cursor-pointer"
               >
-                ✏️ Копить ещё (в игру)
+                {isRewardMode ? '✏️ Продолжить тренировку за награду' : '🚀 Включить тренировку за награду'}
               </button>
+
+              {isRewardMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRewardMode(false);
+                  }}
+                  className="px-3.5 py-2.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Выключить режим награды
+                </button>
+              )}
+
               {rewardSeconds > 0 && (
                 <button
                   type="button"
@@ -1659,9 +1859,9 @@ export default function App() {
                     setIsTimerRunning(false);
                     setRewardSeconds(0);
                   }}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-rose-300 rounded-xl text-xs font-bold border border-rose-400/30 transition shadow"
+                  className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-700 text-rose-300 rounded-xl text-xs font-bold border border-rose-400/30 transition cursor-pointer"
                 >
-                  🔄 Сбросить время
+                  🔄 Сбросить таймер отдыха
                 </button>
               )}
             </div>
@@ -1692,6 +1892,7 @@ export default function App() {
           isRewardMode={isRewardMode}
           rewardSeconds={rewardSeconds}
           sessionWordCount={sessionWordCount}
+          rewardGoalWords={rewardGoalWords}
           streakDays={streakDays}
           isCoopOpen={isCoopOpen}
           coopRoomCode={coopRoomCode}
@@ -1795,16 +1996,27 @@ export default function App() {
 
         {/* Reward Training Notification Banner */}
         {isRewardMode && (
-          <div className="w-full max-w-4xl bg-gradient-to-r from-amber-100 via-amber-50 to-orange-100 border-2 border-amber-300 text-amber-950 px-4 py-2.5 rounded-2xl mb-2 flex items-center justify-between text-xs font-bold animate-fade-in shadow-sm flex-wrap gap-2">
+          <div
+            data-testid="reward-active-banner"
+            className="w-full max-w-4xl bg-gradient-to-r from-amber-100 via-amber-50 to-orange-100 border-2 border-amber-300 text-amber-950 px-4 py-2.5 rounded-2xl mb-2 flex items-center justify-between text-xs font-bold animate-fade-in shadow-sm flex-wrap gap-2"
+          >
             <span className="flex items-center gap-2">
-              <span className="text-xl">🎁</span>
+              <span className="text-xl">{rewardGoalInfo.isGoalReached ? '🏆' : '🎁'}</span>
               <span>
-                Режим награды активен: печатай в <b>любом режиме</b> (марафон, тексты, буквы, диалог, питомец) — каждое слово увеличивает отдых!
+                {rewardGoalInfo.isGoalReached ? (
+                  <b className="text-emerald-800">
+                    Молодец! Ты напечатал {rewardGoalWords} слов за сегодня! Можешь отдыхать!
+                  </b>
+                ) : (
+                  <>
+                    Цель тренировки на сегодня: <b>{sessionWordCount} из {rewardGoalWords} слов</b> (осталось {rewardGoalInfo.wordsRemaining})
+                  </>
+                )}
               </span>
             </span>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="bg-white/80 px-2.5 py-1 rounded-xl text-amber-900 border border-amber-200">
-                Слов: <b>{sessionWordCount}</b>
+              <span className="bg-white/90 px-2.5 py-1 rounded-xl text-amber-900 border border-amber-300">
+                Слов сегодня: <b>{sessionWordCount} / {rewardGoalWords}</b>
               </span>
               <span className="bg-amber-200 px-3 py-1 rounded-xl text-amber-950 font-mono text-sm font-black border border-amber-300">
                 +{formatTimerClock(rewardSeconds)}
@@ -1819,16 +2031,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsRewardTimerActive(true)}
-                className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-sm transition active:scale-95"
-                title="Перейти к экрану отдыха с таймером"
+                className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-sm transition active:scale-95 cursor-pointer"
+                title="Открыть настройки цели слов и таймер отдыха"
               >
-                Отдыхать 🍿
+                Цель и отдых 🍿
               </button>
               <button
                 type="button"
-                onClick={handleToggleRewardWorkout}
-                className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl transition"
-                title="Выключить режим награды"
+                onClick={() => setIsRewardMode(false)}
+                className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl transition cursor-pointer"
+                title="Скрыть полоску режима награды"
               >
                 Выкл
               </button>
@@ -1861,7 +2073,7 @@ export default function App() {
               onAddRewardSeconds={(sec) => setRewardSeconds(s => s + sec)}
               rewardSeconds={rewardSeconds}
               sessionWordCount={sessionWordCount}
-              onIncrementSessionWordCount={() => setSessionWordCount(c => c + 1)}
+              onIncrementSessionWordCount={() => {}}
               onWordCompleted={handleWordCompletedInAnyMode}
               questAnnounceMessage={questAnnounceMessage}
               onClearQuestAnnounce={() => setQuestAnnounceMessage(null)}

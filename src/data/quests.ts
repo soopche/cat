@@ -92,6 +92,49 @@ export function createInitialQuestCounters(todayStr: string): QuestProgressCount
     highAccuracyTexts: 0,
     recordsSaved: 0,
     learnedAlphabetLetters: '',
+    rewardGoalWords: 200,
+    rewardGoalCelebrated: 0,
+  };
+}
+
+export const DEFAULT_DAILY_REWARD_GOAL = 200;
+export const REWARD_GOAL_PRESETS = [50, 100, 150, 200, 300] as const;
+
+export function sanitizeRewardGoalWords(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 10) return DEFAULT_DAILY_REWARD_GOAL;
+  return Math.min(2000, Math.round(num));
+}
+
+export function evaluateDailyRewardGoal(params: {
+  dailyWords: number;
+  goalWords?: number;
+  alreadyCelebrated?: boolean;
+}): {
+  dailyWords: number;
+  goalWords: number;
+  progressPercent: number;
+  wordsRemaining: number;
+  isGoalReached: boolean;
+  shouldTriggerCelebration: boolean;
+  praiseText: string;
+} {
+  const safeDailyWords = Math.max(0, Math.floor(params.dailyWords || 0));
+  const safeGoalWords = sanitizeRewardGoalWords(params.goalWords);
+  const progressPercent = Math.min(100, Math.max(0, Math.round((safeDailyWords / safeGoalWords) * 100)));
+  const wordsRemaining = Math.max(0, safeGoalWords - safeDailyWords);
+  const isGoalReached = safeDailyWords >= safeGoalWords;
+  const shouldTriggerCelebration = isGoalReached && !params.alreadyCelebrated;
+  const praiseText = `Молодец! Ты напечатал ${safeGoalWords} слов! Можешь отдыхать!`;
+
+  return {
+    dailyWords: safeDailyWords,
+    goalWords: safeGoalWords,
+    progressPercent,
+    wordsRemaining,
+    isGoalReached,
+    shouldTriggerCelebration,
+    praiseText,
   };
 }
 

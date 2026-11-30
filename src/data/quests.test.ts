@@ -9,7 +9,9 @@ import {
   evaluateAllQuests,
   parseLearnedAlphabetLetters,
   addLearnedAlphabetLetter,
-  mergeLearnedAlphabetLetters
+  mergeLearnedAlphabetLetters,
+  sanitizeRewardGoalWords,
+  evaluateDailyRewardGoal
 } from './quests';
 import {
   formatSyllables,
@@ -179,5 +181,28 @@ test('RIDDLES_DATA has 90 offline simple riddles and pickNextNonRepeatingRiddle 
   const lastOfFirstCycle = seen[seen.length - 1];
   const firstOfSecondCycle = pickNextNonRepeatingRiddle(seen, RIDDLES_DATA.length);
   assert.notEqual(firstOfSecondCycle.nextIndex, lastOfFirstCycle);
+});
+
+test('evaluateDailyRewardGoal tracks progress toward daily word goal (e.g. 200 words) and formats praise', () => {
+  assert.equal(sanitizeRewardGoalWords(undefined), 200);
+  assert.equal(sanitizeRewardGoalWords(200), 200);
+  assert.equal(sanitizeRewardGoalWords(50), 50);
+
+  const half = evaluateDailyRewardGoal({ dailyWords: 100, goalWords: 200, alreadyCelebrated: false });
+  assert.equal(half.progressPercent, 50);
+  assert.equal(half.wordsRemaining, 100);
+  assert.equal(half.isGoalReached, false);
+  assert.equal(half.shouldTriggerCelebration, false);
+
+  const reached = evaluateDailyRewardGoal({ dailyWords: 200, goalWords: 200, alreadyCelebrated: false });
+  assert.equal(reached.progressPercent, 100);
+  assert.equal(reached.wordsRemaining, 0);
+  assert.equal(reached.isGoalReached, true);
+  assert.equal(reached.shouldTriggerCelebration, true);
+  assert.equal(reached.praiseText, 'Молодец! Ты напечатал 200 слов! Можешь отдыхать!');
+
+  const alreadyCelebrated = evaluateDailyRewardGoal({ dailyWords: 215, goalWords: 200, alreadyCelebrated: true });
+  assert.equal(alreadyCelebrated.isGoalReached, true);
+  assert.equal(alreadyCelebrated.shouldTriggerCelebration, false);
 });
 

@@ -81,6 +81,8 @@ export interface QuestProgressCounters {
   highAccuracyTexts: number;
   recordsSaved: number;
   learnedAlphabetLetters?: string;
+  rewardGoalWords?: number;
+  rewardGoalCelebrated?: number;
 }
 
 export interface TypingResult {

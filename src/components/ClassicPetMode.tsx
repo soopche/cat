@@ -381,18 +381,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     return () => clearTimeout(hintTimer);
   }, [typedChars, currentWord, waitingForConfirmation]);
 
-  // Quest announcement listener
-  useEffect(() => {
-    if (questAnnounceMessage) {
-      setMessage(questAnnounceMessage);
-      setCatAction('jump');
-      const timer = setTimeout(() => {
-        if (onClearQuestAnnounce) onClearQuestAnnounce();
-      }, 5500);
-      return () => clearTimeout(timer);
-    }
-  }, [questAnnounceMessage, onClearQuestAnnounce]);
-
   // Track seen riddle indices in localStorage so riddles don't repeat until all 90 have been shown
   const seenRiddleIndicesRef = useRef<number[] | null>(null);
   if (seenRiddleIndicesRef.current === null) {

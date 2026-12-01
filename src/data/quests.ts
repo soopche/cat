@@ -3,12 +3,13 @@ import { RUSSIAN_ALPHABET } from './words';
 
 export const CAT_STAGE_THRESHOLDS: { level: CatLevel; requiredXp: number; name: string; icon: string }[] = [
   { level: 'baby', requiredXp: 0, name: 'Малыш', icon: '🍼' },
-  { level: 'kitten', requiredXp: 250, name: 'Котёнок', icon: '🐱' },
-  { level: 'teen', requiredXp: 700, name: 'Подросток', icon: '🛹' },
-  { level: 'adult', requiredXp: 1500, name: 'Взрослый', icon: '🦁' },
-  { level: 'smart', requiredXp: 3000, name: 'Учёный', icon: '🎓' },
-  { level: 'master', requiredXp: 6000, name: 'Великий Магистр', icon: '👑' },
-  { level: 'cosmic', requiredXp: 12000, name: 'Космический Император', icon: '🌌' },
+  { level: 'kitten', requiredXp: 300, name: 'Котёнок', icon: '🐱' },
+  { level: 'teen', requiredXp: 800, name: 'Подросток', icon: '🛹' },
+  { level: 'adult', requiredXp: 1800, name: 'Кот-путешественник', icon: '🧭' },
+  { level: 'grown', requiredXp: 3500, name: 'Взрослый кот', icon: '🦁' },
+  { level: 'smart', requiredXp: 7000, name: 'Учёный профессор', icon: '🎓' },
+  { level: 'master', requiredXp: 14000, name: 'Великий Магистр', icon: '👑' },
+  { level: 'cosmic', requiredXp: 30000, name: 'Космический Император', icon: '🌌' },
 ];
 
 export function getTodayLocalDateString(now: Date = new Date()): string {
@@ -19,12 +20,13 @@ export function getTodayLocalDateString(now: Date = new Date()): string {
 }
 
 export function getCatLevelFromXp(xp: number): CatLevel {
-  if (xp >= 12000) return 'cosmic';
-  if (xp >= 6000) return 'master';
-  if (xp >= 3000) return 'smart';
-  if (xp >= 1500) return 'adult';
-  if (xp >= 700) return 'teen';
-  if (xp >= 250) return 'kitten';
+  if (xp >= 30000) return 'cosmic';
+  if (xp >= 14000) return 'master';
+  if (xp >= 7000) return 'smart';
+  if (xp >= 3500) return 'grown';
+  if (xp >= 1800) return 'adult';
+  if (xp >= 800) return 'teen';
+  if (xp >= 300) return 'kitten';
   return 'baby';
 }
 
@@ -614,22 +616,22 @@ export const LONG_TERM_QUEST_TEMPLATES: QuestTemplate[] = [
   {
     id: 'lt_xp_6000',
     title: '29. Путь Великого Магистра',
-    description: 'Набери 6000 опыта и открой Великого Магистра',
+    description: 'Набери 14000 опыта и открой Великого Магистра',
     icon: '🧙‍♂️',
     xpReward: 400,
     category: 'longterm',
-    targetProgress: 6000,
-    getProgress: ({ xp }) => Math.min(6000, xp),
+    targetProgress: 14000,
+    getProgress: ({ xp }) => Math.min(14000, xp),
   },
   {
     id: 'lt_xp_12000',
     title: '30. Космический Император',
-    description: 'Набери 12000 опыта и открой 7-й легендарный облик котика!',
+    description: 'Набери 30000 опыта и открой 8-й легендарный облик котика!',
     icon: '🌌',
     xpReward: 500,
     category: 'longterm',
-    targetProgress: 12000,
-    getProgress: ({ xp }) => Math.min(12000, xp),
+    targetProgress: 30000,
+    getProgress: ({ xp }) => Math.min(30000, xp),
   },
 ];
 

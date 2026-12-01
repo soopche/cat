@@ -99,7 +99,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       case 'baby': return '👶 Малыш';
       case 'kitten': return '🐱 Котёнок';
       case 'teen': return '😼 Подросток';
-      case 'adult': return '🦁 Взрослый';
+      case 'adult': return '🧭 Путешественник';
+      case 'grown': return '🦁 Взрослый кот';
       case 'smart': return '🎩 Учёный';
       case 'master': return '👑 Магистр';
       case 'cosmic': return '🌌 Космический';
@@ -108,13 +109,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   const getNextLevelXp = (lvl: CatLevel) => {
     switch (lvl) {
-      case 'baby': return 250;
-      case 'kitten': return 700;
-      case 'teen': return 1500;
-      case 'adult': return 3000;
-      case 'smart': return 6000;
-      case 'master': return 12000;
-      case 'cosmic': return 12000;
+      case 'baby': return 300;
+      case 'kitten': return 800;
+      case 'teen': return 1800;
+      case 'adult': return 3500;
+      case 'grown': return 7000;
+      case 'smart': return 14000;
+      case 'master': return 30000;
+      case 'cosmic': return 30000;
     }
   };
 
@@ -146,23 +148,31 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         };
       case 'adult':
         return {
-          title: 'ВЗРОСЛЫЙ',
-          subTitle: 'Возраст: 1.5 года',
+          title: 'ПУТЕШЕСТВЕННИК',
+          subTitle: 'Возраст: 1 год',
+          emoji: '🧭',
+          gradient: 'from-cyan-400 to-teal-500',
+          shadow: 'shadow-cyan-200'
+        };
+      case 'grown':
+        return {
+          title: 'ВЗРОСЛЫЙ КОТ',
+          subTitle: 'Возраст: 2 года',
           emoji: '🦁',
-          gradient: 'from-emerald-400 to-teal-500',
+          gradient: 'from-emerald-500 to-teal-600',
           shadow: 'shadow-emerald-200'
         };
       case 'smart':
         return {
           title: 'УЧЁНЫЙ',
-          subTitle: 'Возраст: 3 года',
+          subTitle: 'Возраст: 3.5 года',
           emoji: '🎓',
           gradient: 'from-purple-500 to-indigo-600',
           shadow: 'shadow-purple-200'
         };
       case 'master':
         return {
-          title: 'МУДРЕЦ',
+          title: 'МАГИСТР',
           subTitle: 'Возраст: 5+ лет',
           emoji: '👑',
           gradient: 'from-amber-400 to-rose-500',

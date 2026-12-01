@@ -40,8 +40,9 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
   if (stage === 'baby') defaultScale = 0.65;
   else if (stage === 'kitten') defaultScale = 0.78;
   else if (stage === 'teen') defaultScale = 0.88;
-  else if (stage === 'adult') defaultScale = 0.98;
-  else if (stage === 'smart') defaultScale = 1.05;
+  else if (stage === 'adult') defaultScale = 0.96;
+  else if (stage === 'grown') defaultScale = 1.02;
+  else if (stage === 'smart') defaultScale = 1.07;
   else if (stage === 'master') defaultScale = 1.12;
   else if (stage === 'cosmic') defaultScale = 1.16;
 
@@ -132,12 +133,23 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
           </g>
         )}
 
-        {/* Adult Cat collar & golden bell */}
+        {/* Adult (Traveler) Cat collar & golden bell */}
         {(stage === 'adult' || stage === 'master') && action !== 'lying' && (
           <g>
             <path d="M82,125 Q105,136 128,125" fill="none" stroke="#E03131" strokeWidth="6" strokeLinecap="round" />
             <circle cx="105" cy="133" r="5.5" fill="#FCC419" stroke="#E67700" strokeWidth="1.5" />
             <circle cx="105" cy="133" r="1.5" fill="#5C3600" />
+          </g>
+        )}
+
+        {/* Grown Cat (Взрослый кот) emerald scarf & golden medallion */}
+        {stage === 'grown' && action !== 'lying' && (
+          <g>
+            <path d="M78,124 Q105,139 132,124" fill="none" stroke="#059669" strokeWidth="8" strokeLinecap="round" />
+            <path d="M80,124 Q105,137 130,124" fill="none" stroke="#34D399" strokeWidth="2.5" strokeDasharray="5 4" strokeLinecap="round" />
+            <path d="M116,130 L124,148 L113,146 Z" fill="#059669" />
+            <circle cx="105" cy="135" r="6.5" fill="#FACC15" stroke="#B45309" strokeWidth="1.5" />
+            <text x="105" y="138.5" fontSize="8" textAnchor="middle">🐾</text>
           </g>
         )}
 

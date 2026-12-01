@@ -166,7 +166,7 @@ function loadInitialLocalSave(): InitialLocalSave {
 
     const xp = typeof parsed.xp === 'number' ? parsed.xp : defaults.xp;
     const computedLevel = getCatLevelFromXp(xp);
-    // Only unlock all ages when reaching the true maximum 7th stage (12000 XP)
+    // Only unlock all ages when reaching the true maximum 8th stage (30000 XP)
     const hasUnlockedAllAges = computedLevel === 'cosmic';
     const displayLevel: CatLevel = clampDisplayLevelToUnlocked(parsed.displayLevel, xp, computedLevel);
 
@@ -439,7 +439,7 @@ export default function App() {
           const cloudXp = typeof cloudData.xp === 'number' ? cloudData.xp : 0;
           const mergedXp = Math.max(snap.xp, cloudXp);
           const mergedLevel = getCatLevelFromXp(mergedXp);
-          // True maximum is 'cosmic' at 12000 XP; do not unlock cosmic early on 7300 XP accounts!
+          // True maximum is 'cosmic' at 30000 XP
           const mergedUnlockedAll = mergedLevel === 'cosmic';
 
           const preferredDisplay =
@@ -781,17 +781,17 @@ export default function App() {
     launchBigCelebration();
   }, [achievements, handleAddXp, soundEnabled]);
 
-  // Level calculations including the 7th stage ('cosmic' at 12,000 XP)
+  // Level calculations including the 8th stage ('cosmic' at 30,000 XP)
   useEffect(() => {
     const nextLevel = getCatLevelFromXp(xp);
 
     if (nextLevel === 'cosmic') {
       setHasUnlockedAllAges(true);
-    } else if (hasUnlockedAllAges && xp < 12000) {
+    } else if (hasUnlockedAllAges && xp < 30000) {
       setHasUnlockedAllAges(false);
     }
 
-    // Ensure displayLevel never stays on 'cosmic' if xp < 12000
+    // Ensure displayLevel never stays on 'cosmic' if xp < 30000
     const validDisplay = clampDisplayLevelToUnlocked(displayLevel, xp, nextLevel);
     if (validDisplay !== displayLevel) {
       setDisplayLevel(validDisplay);

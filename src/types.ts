@@ -11,6 +11,7 @@ export type CatLevel =
   | 'kitten' 
   | 'teen' 
   | 'adult' 
+  | 'grown'
   | 'smart' 
   | 'master'
   | 'cosmic';

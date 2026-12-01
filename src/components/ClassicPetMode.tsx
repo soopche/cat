@@ -152,12 +152,12 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       setCurrentCategory('CUSTOM');
     } else {
       const allWords = WORD_DATABASE[category] || WORD_DATABASE['COMMANDS'];
+      const getWordCount = (s: string) => s.trim().split(/\s+/).length;
       
       let filtered: string[] = [];
 
       if (displayLevel === 'baby') {
-        // Малыш: строго 1 слово, БЕЗ пробелов!
-        // В начале строго 3 буквы (допускается 2-3 буквы). Никаких фраз!
+        // Малыш: строго 1 слово, БЕЗ пробелов, до 3 букв
         const words3 = allWords.filter(w => !w.includes(' ') && w.length <= 3);
         if (words3.length >= 3) {
           filtered = words3;
@@ -181,34 +181,58 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           filtered = allWords.filter(w => !w.includes(' ') && w.length >= 4 && w.length <= 8);
         }
       } else if (displayLevel === 'adult') {
-        // Взрослый: строго 1 слово, БЕЗ пробелов, 7-10 букв
-        const words710 = allWords.filter(w => !w.includes(' ') && w.length >= 7 && w.length <= 10);
-        if (words710.length >= 3) {
-          filtered = words710;
+        // Кот-путешественник: строго 1 слово, БЕЗ пробелов, 6-8 букв
+        const words68 = allWords.filter(w => !w.includes(' ') && w.length >= 6 && w.length <= 8);
+        if (words68.length >= 3) {
+          filtered = words68;
+        } else {
+          filtered = allWords.filter(w => !w.includes(' ') && w.length >= 5 && w.length <= 9);
+        }
+      } else if (displayLevel === 'grown') {
+        // Взрослый кот: строго 1 слово, БЕЗ пробелов, 8-12 букв
+        const words812 = allWords.filter(w => !w.includes(' ') && w.length >= 8);
+        if (words812.length >= 3) {
+          filtered = words812;
         } else {
           filtered = allWords.filter(w => !w.includes(' ') && w.length >= 6);
         }
       } else if (displayLevel === 'smart') {
-        // Учёный: длинные слова (8+ букв) или простые короткие фразы из 2 слов
-        const wordsSmart = allWords.filter(w => (!w.includes(' ') && w.length >= 8) || (w.includes(' ') && w.length <= 15));
+        // Учёный профессор: длинные слова (8+ букв) или простые короткие фразы из 2 слов
+        const wordsSmart = allWords.filter(
+          w => (!w.includes(' ') && w.length >= 8) || (getWordCount(w) === 2 && w.length <= 15)
+        );
         if (wordsSmart.length >= 3) {
           filtered = wordsSmart;
         } else {
-          filtered = allWords.filter(w => w.length >= 6);
+          filtered = allWords.filter(w => getWordCount(w) <= 2 && w.length >= 6);
         }
-      } else { // 'master'
-        // Великий Магистр: только в самых последних фразы из 2 слов и сложные интересные фразы
-        const wordsMaster = allWords.filter(w => w.includes(' '));
+      } else if (displayLevel === 'master') {
+        // Великий Магистр: фразы из 2 слов
+        const wordsMaster = allWords.filter(w => getWordCount(w) === 2);
         if (wordsMaster.length >= 3) {
           filtered = wordsMaster;
         } else {
-          filtered = allWords.filter(w => w.length >= 8);
+          filtered = allWords.filter(w => w.includes(' '));
+        }
+      } else {
+        // Космический Император ('cosmic'): новая сложность — связные фразы из 3 слов!
+        const wordsCosmic = allWords.filter(w => getWordCount(w) === 3);
+        if (wordsCosmic.length >= 3) {
+          filtered = wordsCosmic;
+        } else {
+          filtered = allWords.filter(w => getWordCount(w) >= 2);
         }
       }
 
-      // Защита: для baby, kitten, teen, adult никогда не допускать пробелов
+      // Защита: для baby, kitten, teen, adult, grown никогда не допускать пробелов
       if (filtered.length === 0) {
-        if (displayLevel === 'baby' || displayLevel === 'kitten' || displayLevel === 'teen' || displayLevel === 'adult') {
+        if (
+          displayLevel === 'baby' ||
+          displayLevel === 'kitten' ||
+          displayLevel === 'teen' ||
+          displayLevel === 'adult' ||
+          displayLevel === 'grown'
+        ) {
           filtered = allWords.filter(w => !w.includes(' '));
         } else {
           filtered = allWords;
@@ -456,9 +480,11 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const triggerSport = useCallback(() => {
     const exercise = SPORT_EXERCISES[Math.floor(Math.random() * SPORT_EXERCISES.length)];
     const isYoung = isYoungCat(displayLevel);
-    const count = isYoung
-      ? Math.floor(Math.random() * 6) + 5   // 5..10 раз
-      : Math.floor(Math.random() * 8) + 8;  // 8..15 раз
+    const count = displayLevel === 'cosmic'
+      ? Math.floor(Math.random() * 11) + 15  // 15..25 раз (повышенная сложность для Космического Императора)
+      : isYoung
+      ? Math.floor(Math.random() * 6) + 5    // 5..10 раз
+      : Math.floor(Math.random() * 8) + 8;   // 8..15 раз
 
     const sportPhrases = [
       `Давай сделаем ${count} ${exercise.genitiveSingular}, я засиделся!`,

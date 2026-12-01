@@ -20,34 +20,66 @@ import {
   getNextCustomSprintLetter,
   matchesRussianTypedChar,
   RIDDLES_DATA,
-  pickNextNonRepeatingRiddle
+  pickNextNonRepeatingRiddle,
+  WORD_DATABASE,
+  generateMathProblem,
+  NUMBER_WORDS
 } from './words';
 
-test('getCatLevelFromXp and getCatXpProgressInfo handle 7300 XP as master progressing toward 12000 XP cosmic', () => {
+test('getCatLevelFromXp and getCatXpProgressInfo handle all 8 stages up to 30,000 XP cosmic', () => {
   assert.equal(getCatLevelFromXp(0), 'baby');
-  assert.equal(getCatLevelFromXp(250), 'kitten');
-  assert.equal(getCatLevelFromXp(700), 'teen');
-  assert.equal(getCatLevelFromXp(1500), 'adult');
-  assert.equal(getCatLevelFromXp(3000), 'smart');
-  assert.equal(getCatLevelFromXp(6000), 'master');
-  assert.equal(getCatLevelFromXp(7300), 'master');
-  assert.equal(getCatLevelFromXp(11999), 'master');
-  assert.equal(getCatLevelFromXp(12000), 'cosmic');
-  assert.equal(getCatLevelFromXp(20000), 'cosmic');
+  assert.equal(getCatLevelFromXp(300), 'kitten');
+  assert.equal(getCatLevelFromXp(800), 'teen');
+  assert.equal(getCatLevelFromXp(1800), 'adult');
+  assert.equal(getCatLevelFromXp(3500), 'grown');
+  assert.equal(getCatLevelFromXp(7000), 'smart');
+  assert.equal(getCatLevelFromXp(14000), 'master');
+  assert.equal(getCatLevelFromXp(20000), 'master');
+  assert.equal(getCatLevelFromXp(29999), 'master');
+  assert.equal(getCatLevelFromXp(30000), 'cosmic');
+  assert.equal(getCatLevelFromXp(45000), 'cosmic');
 
-  const info7300 = getCatXpProgressInfo(7300);
-  assert.equal(info7300.currentStage.level, 'master');
-  assert.equal(info7300.nextStage?.level, 'cosmic');
-  assert.equal(info7300.nextThreshold, 12000);
-  assert.equal(info7300.xpNeededForNext, 4700);
-  assert.equal(info7300.progressPercent, 22);
-  assert.equal(info7300.isMaxLevel, false);
+  const info4000 = getCatXpProgressInfo(4000);
+  assert.equal(info4000.currentStage.level, 'grown');
+  assert.equal(info4000.nextStage?.level, 'smart');
+  assert.equal(info4000.nextThreshold, 7000);
+  assert.equal(info4000.xpNeededForNext, 3000);
+  assert.equal(info4000.isMaxLevel, false);
 
-  const info12000 = getCatXpProgressInfo(12000);
-  assert.equal(info12000.currentStage.level, 'cosmic');
-  assert.equal(info12000.nextStage, null);
-  assert.equal(info12000.isMaxLevel, true);
-  assert.equal(info12000.progressPercent, 100);
+  const info22000 = getCatXpProgressInfo(22000);
+  assert.equal(info22000.currentStage.level, 'master');
+  assert.equal(info22000.nextStage?.level, 'cosmic');
+  assert.equal(info22000.nextThreshold, 30000);
+  assert.equal(info22000.xpNeededForNext, 8000);
+  assert.equal(info22000.progressPercent, 50);
+  assert.equal(info22000.isMaxLevel, false);
+
+  const info30000 = getCatXpProgressInfo(30000);
+  assert.equal(info30000.currentStage.level, 'cosmic');
+  assert.equal(info30000.nextStage, null);
+  assert.equal(info30000.isMaxLevel, true);
+  assert.equal(info30000.progressPercent, 100);
+});
+
+test('WORD_DATABASE has coherent 3-word phrases in every category and generateMathProblem produces harder examples for cosmic', () => {
+  for (const [category, words] of Object.entries(WORD_DATABASE)) {
+    const twoWordPhrases = words.filter(w => w.trim().split(/\s+/).length === 2);
+    const threeWordPhrases = words.filter(w => w.trim().split(/\s+/).length === 3);
+    assert.ok(
+      twoWordPhrases.length >= 5,
+      `Category ${category} should have at least 5 two-word phrases for master`
+    );
+    assert.ok(
+      threeWordPhrases.length >= 8,
+      `Category ${category} should have at least 8 coherent three-word phrases for cosmic`
+    );
+  }
+
+  for (let i = 0; i < 30; i++) {
+    const prob = generateMathProblem('cosmic');
+    assert.ok(prob.result >= 11 && prob.result <= 30, `Cosmic math result ${prob.result} should be in 11..30`);
+    assert.equal(prob.answer, NUMBER_WORDS[prob.result]);
+  }
 });
 
 test('getDailyQuestsForDate returns 6 quick 5-minute daily quests and rotates by date', () => {

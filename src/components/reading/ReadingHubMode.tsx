@@ -19,6 +19,7 @@ export interface ReadingHubModeProps {
     meta?: { category?: string; activityType?: string; completedWord?: string }
   ) => void;
   isRewardMode?: boolean;
+  isStudyRoomActive?: boolean;
 }
 
 const READING_SUBMODES: Array<{
@@ -43,6 +44,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   soundEnabled,
   onAddXp,
   onWordCompleted,
+  isStudyRoomActive = false,
 }) => {
   const [lang, setLang] = useState<ReadingLanguage>('ru');
   const [subMode, setSubMode] = useState<ReadingSubModeId>('words');
@@ -80,7 +82,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
                 ? 'Мур-мяу! Ты отлично читаешь вслух!'
                 : catAction === 'shake'
                 ? 'Ничего страшного, прочитай не спеша по слогам!'
-                : 'Читай слова и добрые истории вслух на русском и английском'}
+                : 'Alt + 1 — слово · Alt + 2 — отзыв котика · Alt + 3 — микрофон'}
             </p>
           </div>
         </div>
@@ -155,6 +157,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           lang={lang}
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
+          isStudyRoomActive={isStudyRoomActive}
           onAddXp={onAddXp}
           onWordCompleted={onWordCompleted}
           onCatActionChange={setCatAction}
@@ -164,6 +167,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           lang={lang}
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
+          isStudyRoomActive={isStudyRoomActive}
           onAddXp={onAddXp}
           onWordCompleted={onWordCompleted}
           onCatActionChange={setCatAction}

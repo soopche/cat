@@ -1,4 +1,5 @@
 import { ReadingLanguage } from '../data/readingData';
+import { stripEmojis } from './soundAndEffects';
 
 export type WordEvaluationStatus = 'correct' | 'close' | 'retry';
 
@@ -26,6 +27,7 @@ export interface KaraokeProgressMatch {
   nextIndex: number;
   steps: KaraokeWordStep[];
   lastHeardWords: string[];
+  consumedTokenCount: number;
 }
 
 export interface StoryToken {
@@ -51,6 +53,16 @@ export function normalizeReadingWord(raw: string, lang: ReadingLanguage): string
 
 export function stripSpaces(raw: string, lang: ReadingLanguage): string {
   return normalizeReadingWord(raw, lang).replace(/\s+/g, '');
+}
+
+export function sanitizeCustomReadingText(raw: string): string {
+  return (raw || '')
+    .replace(/\r\n/g, ' ')
+    .replace(/\n/g, ' ')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 3000);
 }
 
 const RU_VOWEL_GROUPS: Array<[string, string]> = [
@@ -99,7 +111,6 @@ export function areCharsPhoneticallyClose(
       return true;
     }
   }
-  // Russian final consonant devoicing or soft sign
   if (lang === 'ru' && isWordEnd && (a === 'ь' || b === 'ь')) {
     return true;
   }
@@ -109,7 +120,7 @@ export function areCharsPhoneticallyClose(
 /**
  * Computes weighted phonetic Levenshtein similarity score (0..100).
  * Soft phonetic substitutions (unstressed vowels, voiced/unvoiced consonant pairs)
- * incur a tiny penalty (0.25 - 0.35) instead of a full substitution cost (1.0).
+ * incur a small penalty (0.20 - 0.30) instead of a full substitution cost (1.0).
  */
 export function computePhoneticSimilarity(
   expectedRaw: string,
@@ -123,7 +134,6 @@ export function computePhoneticSimilarity(
   if (!expected || !candidate) return 0;
   if (expected === candidate) return 100;
 
-  // Soft-sign / silent trailing 'e' pre-smoothing
   const expSmooth =
     lang === 'ru'
       ? expected.replace(/ь/g, '')
@@ -201,7 +211,6 @@ export function buildCharMatches(
     return displayChars.map((char) => ({ char, matched: char === ' ' || char === '-' }));
   }
 
-  // Filter letter positions (skip spaces/hyphens in alignment, mark them matched automatically)
   const letterIndices: number[] = [];
   const normExpectedChars: string[] = [];
   displayChars.forEach((ch, idx) => {
@@ -287,7 +296,6 @@ function buildKindRussianFeedback(
     return count;
   })();
 
-  // Case 1: Child read the beginning of the word, but missed the ending
   if (totalLetters >= 4 && prefixMatchedCount >= Math.ceil(totalLetters * 0.45) && !lastMatched) {
     const missingEnding = lettersOnly
       .slice(prefixMatchedCount)
@@ -296,23 +304,19 @@ function buildKindRussianFeedback(
     return `Почти! Послышалось «${bestHeard}», а в конце спряталось «-${missingEnding}». Попробуй по слогам: ${displaySyllables}!`;
   }
 
-  // Case 2: Ending matches, but the first letter/beginning was confused
   if (totalLetters >= 3 && !firstMatched && lastMatched && score >= 50) {
     const firstChar = lettersOnly[0]?.char.toUpperCase() || '';
     return `Очень близко! Послышалось «${bestHeard}» — обрати внимание на первую букву «${firstChar}». Попробуй по слогам: ${displaySyllables}!`;
   }
 
-  // Case 3: First and last letters matched, but letters in the middle were skipped
   if (totalLetters >= 4 && firstMatched && lastMatched && score >= 55) {
     return `Почти получилось! Послышалось «${bestHeard}», но в середине потерялся звук. Прочитай плавно по слогам: ${displaySyllables}!`;
   }
 
-  // Case 4: Close match (60..84%)
   if (status === 'close') {
     return `Хорошая попытка! Котику послышалось «${bestHeard}». Давай прочитаем чётко по слогам: ${displaySyllables}!`;
   }
 
-  // Case 5: Retry (< 60%)
   const listenAdvice =
     lang === 'en'
       ? 'Нажми «Послушать слово», чтобы услышать английское произношение, и повтори'
@@ -338,19 +342,15 @@ export function evaluateSpokenWord(
     const normFull = normalizeReadingWord(rawTranscript, lang);
     if (!normFull) continue;
 
-    // 1. Full normalized transcript
     candidates.push({ raw: normFull, normalized: stripSpaces(normFull, lang) });
 
-    // 2. Individual words and adjacent syllable combinations inside the transcript
     const tokens = normFull.split(' ').filter(Boolean);
     if (tokens.length > 1) {
-      // Joined syllables across all tokens (e.g. "ко ро ва" -> "корова")
       candidates.push({
         raw: tokens.join(' '),
         normalized: tokens.join(''),
       });
 
-      // Individual tokens & sliding window of 2..4 tokens
       for (let start = 0; start < tokens.length; start++) {
         let acc = '';
         for (let end = start; end < Math.min(tokens.length, start + 5); end++) {
@@ -423,8 +423,7 @@ export function evaluateSpokenWord(
  * a clean word for speech matching.
  */
 export function tokenizeStoryWords(text: string): StoryToken[] {
-  const rawTokens = (text || '')
-    .trim()
+  const rawTokens = sanitizeCustomReadingText(text)
     .split(/\s+/)
     .filter(Boolean);
 
@@ -435,7 +434,6 @@ export function tokenizeStoryWords(text: string): StoryToken[] {
       .replace(/ё/g, 'е')
       .replace(/[^а-яa-z0-9]/g, '');
     if (!clean) {
-      // Attach standalone dash/punctuation to previous token if present
       if (result.length > 0) {
         result[result.length - 1].display += ` ${raw}`;
       }
@@ -451,95 +449,186 @@ export function tokenizeStoryWords(text: string): StoryToken[] {
   return result;
 }
 
+function getWordMatchThreshold(targetWord: string): number {
+  return targetWord.length <= 2 ? 85 : 72;
+}
+
+function scoreSpokenTokenAgainstTarget(
+  targetWord: string,
+  token: string,
+  nextToken: string,
+  lang: ReadingLanguage
+): { matched: boolean; score: number; usedTwoTokens: boolean } {
+  const cleanTarget = stripSpaces(targetWord, lang);
+  if (!cleanTarget || !token) {
+    return { matched: false, score: 0, usedTwoTokens: false };
+  }
+  const threshold = getWordMatchThreshold(cleanTarget);
+  const singleScore = computePhoneticSimilarity(cleanTarget, token, lang);
+
+  // Only attempt 2-token syllable join if single token wasn't already a strong match
+  // and combined length is comparable to target word length
+  let joinedScore = 0;
+  if (nextToken && token.length + nextToken.length <= cleanTarget.length + 3) {
+    joinedScore = computePhoneticSimilarity(cleanTarget, token + nextToken, lang);
+  }
+
+  if (singleScore >= threshold && singleScore >= joinedScore) {
+    return { matched: true, score: singleScore, usedTwoTokens: false };
+  }
+  if (joinedScore >= threshold) {
+    return { matched: true, score: joinedScore, usedTwoTokens: true };
+  }
+  return { matched: false, score: Math.max(singleScore, joinedScore), usedTwoTokens: false };
+}
+
 /**
- * Matches a stream of spoken words (interim + final) against expectedWords starting
- * from currentIndex within a sliding lookahead window (current word + 2 words ahead),
- * with similarity threshold >= 72%.
+ * Matches a stream of newly spoken words against expectedWords starting from currentIndex.
+ *
+ * Strict Anti-Skip Rules (identical for RU and EN):
+ * 1. One-time consumption: each spoken token that closes an expected word is consumed once
+ *    and never re-evaluated against subsequent expected words.
+ * 2. Current word (`expectedWords[pointer]`): matched immediately when a new token has
+ *    similarity >= 72% (85% for 1-2 char words).
+ * 3. No single-word lookahead jumps: NEVER skip `expectedWords[pointer]` just because a single
+ *    spoken word matches `expectedWords[pointer + 1]` or `expectedWords[pointer + 2]`.
+ * 4. Confirmed bigram skip: skipping 1 word (`expectedWords[pointer]`) is allowed ONLY when
+ *    two consecutive new spoken tokens match `expectedWords[pointer + 1]` AND `expectedWords[pointer + 2]`.
+ * 5. Last word edge case (`pointer === expectedWords.length - 2`): allowed only if the new token
+ *    matches the final word AND does NOT match the just-read word `expectedWords[pointer - 1]`.
  */
 export function matchKaraokeProgress(
   expectedWords: string[],
   currentIndex: number,
-  spokenText: string,
+  spokenInput: string | string[],
   lang: ReadingLanguage
 ): KaraokeProgressMatch {
-  const normSpoken = normalizeReadingWord(spokenText, lang);
-  const spokenTokens = normSpoken ? normSpoken.split(' ').filter(Boolean) : [];
+  const spokenTokens: string[] = Array.isArray(spokenInput)
+    ? spokenInput
+        .map((w) => normalizeReadingWord(w, lang))
+        .join(' ')
+        .split(' ')
+        .filter(Boolean)
+    : normalizeReadingWord(spokenInput, lang)
+        .split(' ')
+        .filter(Boolean);
+
   const lastHeardWords = spokenTokens.slice(-5);
 
-  if (
-    currentIndex >= expectedWords.length ||
-    spokenTokens.length === 0
-  ) {
+  if (currentIndex >= expectedWords.length || spokenTokens.length === 0) {
     return {
       nextIndex: currentIndex,
       steps: [],
       lastHeardWords,
+      consumedTokenCount: 0,
     };
   }
 
   const steps: KaraokeWordStep[] = [];
   let pointer = currentIndex;
-
-  // Build candidate units from spokenTokens (individual tokens + 2-token syllable joins)
   let tokenIdx = 0;
+  let consumedTokenCount = 0;
+
   while (tokenIdx < spokenTokens.length && pointer < expectedWords.length) {
     const token = spokenTokens[tokenIdx];
     const nextToken = tokenIdx + 1 < spokenTokens.length ? spokenTokens[tokenIdx + 1] : '';
-    const joinedTwo = nextToken ? token + nextToken : '';
 
-    let matchedOffset = -1;
-    let matchedScore = 0;
-    let usedJoinedTwo = false;
+    // 1. Check current expected word (offset = 0)
+    const currentTarget = expectedWords[pointer];
+    const currentCheck = scoreSpokenTokenAgainstTarget(currentTarget, token, nextToken, lang);
 
-    const maxLookahead = Math.min(2, expectedWords.length - 1 - pointer);
-    for (let offset = 0; offset <= maxLookahead; offset++) {
-      const targetWord = stripSpaces(expectedWords[pointer + offset], lang);
-      if (!targetWord) continue;
-
-      const threshold = targetWord.length <= 2 ? 85 : 72;
-      const singleScore = computePhoneticSimilarity(targetWord, token, lang);
-      const joinedScore = joinedTwo
-        ? computePhoneticSimilarity(targetWord, joinedTwo, lang)
-        : 0;
-
-      const bestForTarget = Math.max(singleScore, joinedScore);
-      if (bestForTarget >= threshold) {
-        matchedOffset = offset;
-        matchedScore = bestForTarget;
-        usedJoinedTwo = joinedScore > singleScore;
-        break;
-      }
+    if (currentCheck.matched) {
+      steps.push({
+        index: pointer,
+        word: currentTarget,
+        status: 'matched',
+        score: currentCheck.score,
+      });
+      pointer += 1;
+      tokenIdx += currentCheck.usedTwoTokens ? 2 : 1;
+      consumedTokenCount = tokenIdx;
+      continue;
     }
 
-    if (matchedOffset !== -1) {
-      // Mark any bypassed words in the lookahead window as 'skipped'
-      for (let skipIdx = 0; skipIdx < matchedOffset; skipIdx++) {
-        const idx = pointer + skipIdx;
+    // 2. Confirmed Bigram Skip: skipping 1 word (`expectedWords[pointer]`) requires TWO consecutive
+    // new spoken tokens matching `expectedWords[pointer + 1]` AND `expectedWords[pointer + 2]`
+    if (pointer + 2 < expectedWords.length && tokenIdx + 1 < spokenTokens.length) {
+      const targetPlus1 = expectedWords[pointer + 1];
+      const targetPlus2 = expectedWords[pointer + 2];
+
+      const check1 = scoreSpokenTokenAgainstTarget(targetPlus1, token, '', lang);
+      const secondToken = spokenTokens[tokenIdx + 1];
+      const thirdToken = tokenIdx + 2 < spokenTokens.length ? spokenTokens[tokenIdx + 2] : '';
+      const check2 = scoreSpokenTokenAgainstTarget(targetPlus2, secondToken, thirdToken, lang);
+
+      if (check1.matched && check2.matched) {
         steps.push({
-          index: idx,
-          word: expectedWords[idx],
+          index: pointer,
+          word: expectedWords[pointer],
           status: 'skipped',
           score: 0,
         });
+        steps.push({
+          index: pointer + 1,
+          word: targetPlus1,
+          status: 'matched',
+          score: check1.score,
+        });
+        steps.push({
+          index: pointer + 2,
+          word: targetPlus2,
+          status: 'matched',
+          score: check2.score,
+        });
+        pointer += 3;
+        tokenIdx += 1 + (check2.usedTwoTokens ? 2 : 1);
+        consumedTokenCount = tokenIdx;
+        continue;
       }
-      const hitIdx = pointer + matchedOffset;
-      steps.push({
-        index: hitIdx,
-        word: expectedWords[hitIdx],
-        status: 'matched',
-        score: matchedScore,
-      });
-      pointer = hitIdx + 1;
-      tokenIdx += usedJoinedTwo ? 2 : 1;
-    } else {
-      tokenIdx++;
     }
+
+    // 3. Last word of the story (`pointer === expectedWords.length - 2`), where a 2-word forward
+    // bigram is impossible: allow advancing to the final word ONLY if the token matches the final
+    // word AND does NOT match the just-read previous word `expectedWords[pointer - 1]`.
+    if (pointer === expectedWords.length - 2) {
+      const finalTarget = expectedWords[pointer + 1];
+      const finalCheck = scoreSpokenTokenAgainstTarget(finalTarget, token, nextToken, lang);
+      if (finalCheck.matched) {
+        const prevReadWord = pointer > 0 ? expectedWords[pointer - 1] : '';
+        const prevCheck = prevReadWord
+          ? scoreSpokenTokenAgainstTarget(prevReadWord, token, '', lang)
+          : { matched: false };
+
+        if (!prevCheck.matched) {
+          steps.push({
+            index: pointer,
+            word: expectedWords[pointer],
+            status: 'skipped',
+            score: 0,
+          });
+          steps.push({
+            index: pointer + 1,
+            word: finalTarget,
+            status: 'matched',
+            score: finalCheck.score,
+          });
+          pointer += 2;
+          tokenIdx += finalCheck.usedTwoTokens ? 2 : 1;
+          consumedTokenCount = tokenIdx;
+          continue;
+        }
+      }
+    }
+
+    // Otherwise, do NOT skip the current word—calmly wait and inspect the next spoken token
+    tokenIdx += 1;
   }
 
   return {
     nextIndex: pointer,
     steps,
     lastHeardWords,
+    consumedTokenCount,
   };
 }
 
@@ -567,7 +656,12 @@ export function speakReadingText(
 
   cancelReadingSpeech();
 
-  const cleaned = (text || '').replace(/-/g, '').trim();
+  const cleaned = stripEmojis(text || '')
+    .replace(/-/g, '')
+    .replace(/[«»„“”"]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
   if (!cleaned) {
     if (onEnd) onEnd();
     return;
@@ -578,7 +672,7 @@ export function speakReadingText(
 
   const utterance = new SpeechSynthesisUtterance(cleaned);
   utterance.lang = locale;
-  utterance.rate = lang === 'en' ? 0.88 : 0.92;
+  utterance.rate = lang === 'en' ? 0.88 : 0.94;
   utterance.pitch = 1.05;
 
   try {
@@ -601,7 +695,7 @@ export function speakReadingText(
   window.speechSynthesis.speak(utterance);
 }
 
-// --- Web Speech Recognition Wrapper ---
+// --- Web Speech Recognition Wrapper with One-Time Token Consumption Cursor ---
 
 interface BrowserSpeechRecognitionAlternative {
   transcript: string;
@@ -680,6 +774,16 @@ export interface SpeechRecognitionSessionCallbacks {
   onStart?: () => void;
   onInterim?: (transcripts: string[], latestChunk: string) => void;
   onFinal?: (transcripts: string[], latestChunk: string) => void;
+  /**
+   * Incremental token stream callback for Karaoke mode:
+   * passes only unconsumed tokens for each recognition result index, and accepts
+   * the number of tokens consumed (or 'all' to mark the current result snapshot consumed)
+   * so already-matched words never echo against subsequent expected words.
+   */
+  onKaraokeTokens?: (
+    unconsumedTokens: string[],
+    isFinalResult: boolean
+  ) => number | 'all';
   onError?: (friendlyMessage: string, rawCode: string) => void;
   onEnd?: () => void;
 }
@@ -689,6 +793,7 @@ export interface SpeechRecognitionController {
   stop: () => void;
   abort: () => void;
   isActive: () => boolean;
+  consumeCurrentTranscriptTail: () => void;
 }
 
 export function createSpeechRecognitionSession(
@@ -698,6 +803,11 @@ export function createSpeechRecognitionSession(
   let active = false;
   let intentionalStop = false;
 
+  // Tracks how many tokens of each resultIndex have already been consumed
+  const consumedCountByResultIndex = new Map<number, number>();
+  // Tracks the latest token length seen for each resultIndex so manual advances can flush the tail
+  const latestTokenLengthByResultIndex = new Map<number, number>();
+
   const cleanupInstance = () => {
     if (!instance) return;
     instance.onstart = null;
@@ -705,6 +815,12 @@ export function createSpeechRecognitionSession(
     instance.onerror = null;
     instance.onend = null;
     instance = null;
+  };
+
+  const consumeCurrentTranscriptTail = () => {
+    for (const [resIdx, len] of latestTokenLengthByResultIndex.entries()) {
+      consumedCountByResultIndex.set(resIdx, len);
+    }
   };
 
   const abort = () => {
@@ -746,7 +862,10 @@ export function createSpeechRecognitionSession(
     // Always cancel speechSynthesis before starting the microphone so it never hears itself
     cancelReadingSpeech();
 
+    consumedCountByResultIndex.clear();
+    latestTokenLengthByResultIndex.clear();
     intentionalStop = false;
+
     const rec = new Ctor();
     rec.lang = getSpeechLocale(callbacks.lang);
     rec.continuous = Boolean(callbacks.continuous);
@@ -766,16 +885,48 @@ export function createSpeechRecognitionSession(
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         if (!res || res.length === 0) continue;
-        if (res.isFinal) {
+        const isFinal = Boolean(res.isFinal);
+        if (isFinal) {
           hasFinalInBatch = true;
         }
-        if (res[0]?.transcript) {
-          latestChunk += (latestChunk ? ' ' : '') + res[0].transcript;
+        const primaryTranscript = res[0]?.transcript || '';
+        if (primaryTranscript) {
+          latestChunk += (latestChunk ? ' ' : '') + primaryTranscript;
         }
         for (let altIdx = 0; altIdx < res.length; altIdx++) {
           const altText = res[altIdx]?.transcript?.trim();
           if (altText && !allAlternatives.includes(altText)) {
             allAlternatives.push(altText);
+          }
+        }
+
+        // Incremental one-time token consumption for Karaoke mode
+        if (callbacks.onKaraokeTokens && primaryTranscript) {
+          const norm = normalizeReadingWord(primaryTranscript, callbacks.lang);
+          const tokens = norm ? norm.split(' ').filter(Boolean) : [];
+          latestTokenLengthByResultIndex.set(i, tokens.length);
+
+          let alreadyConsumed = consumedCountByResultIndex.get(i) ?? 0;
+          if (alreadyConsumed > tokens.length) {
+            alreadyConsumed = Math.max(0, tokens.length - 1);
+          }
+
+          const unconsumedTokens = tokens.slice(alreadyConsumed);
+          if (unconsumedTokens.length > 0) {
+            const consumedResp = callbacks.onKaraokeTokens(unconsumedTokens, isFinal);
+            if (consumedResp === 'all') {
+              consumedCountByResultIndex.set(i, tokens.length);
+            } else if (typeof consumedResp === 'number' && consumedResp > 0) {
+              consumedCountByResultIndex.set(
+                i,
+                Math.min(tokens.length, alreadyConsumed + consumedResp)
+              );
+            } else if (isFinal) {
+              // When a segment is finalized, consume all its tokens so it never re-fires
+              consumedCountByResultIndex.set(i, tokens.length);
+            }
+          } else if (isFinal) {
+            consumedCountByResultIndex.set(i, tokens.length);
           }
         }
       }
@@ -815,5 +966,6 @@ export function createSpeechRecognitionSession(
     stop,
     abort,
     isActive: () => active,
+    consumeCurrentTranscriptTail,
   };
 }

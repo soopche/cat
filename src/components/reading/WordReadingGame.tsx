@@ -36,6 +36,7 @@ interface WordReadingGameProps {
   lang: ReadingLanguage;
   soundEnabled: boolean;
   speechSupported: boolean;
+  isStudyRoomActive?: boolean;
   onAddXp: (amount: number) => void;
   onWordCompleted: (
     wordsCount?: number,
@@ -49,6 +50,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   lang,
   soundEnabled,
   speechSupported,
+  isStudyRoomActive = false,
   onAddXp,
   onWordCompleted,
   onCatActionChange,
@@ -84,6 +86,10 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   soundEnabledRef.current = soundEnabled;
   const autoListenRef = useRef<boolean>(autoListen);
   autoListenRef.current = autoListen;
+  const evaluationRef = useRef<WordEvaluationResult | null>(evaluation);
+  evaluationRef.current = evaluation;
+  const isListeningRef = useRef<boolean>(isListening);
+  isListeningRef.current = isListening;
 
   const stopMicrophone = useCallback(() => {
     if (autoNextTimeoutRef.current) {
@@ -95,6 +101,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       recognitionRef.current = null;
     }
     setIsListening(false);
+    isListeningRef.current = false;
     setLiveInterimText('');
   }, []);
 
@@ -125,7 +132,9 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
         target.syllables
       );
       setEvaluation(result);
+      evaluationRef.current = result;
       setIsListening(false);
+      isListeningRef.current = false;
       setLiveInterimText('');
 
       if (result.status === 'correct') {
@@ -150,6 +159,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           if (autoNextTimeoutRef.current) clearTimeout(autoNextTimeoutRef.current);
           autoNextTimeoutRef.current = setTimeout(() => {
             setEvaluation(null);
+            evaluationRef.current = null;
             rewardGivenForWordIdRef.current = null;
             setWordIndex((prev) => (prev + 1) % wordsList.length);
             setTimeout(() => {
@@ -181,8 +191,10 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
     }
 
     stopMicrophone();
+    cancelReadingSpeech();
     setMicError(null);
     setEvaluation(null);
+    evaluationRef.current = null;
     onCatActionChange('smart');
 
     let latestInterimList: string[] = [];
@@ -193,13 +205,13 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       continuous: false,
       onStart: () => {
         setIsListening(true);
+        isListeningRef.current = true;
         setLiveInterimText('');
       },
       onInterim: (alternatives, latestChunk) => {
         latestInterimList = alternatives;
         setLiveInterimText(latestChunk);
 
-        // Instant hit check on interim results if child already pronounced the word clearly (>= 92%)
         const target = currentItemRef.current;
         const quickEval = evaluateSpokenWord(
           target.word,
@@ -220,12 +232,14 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       },
       onError: (friendlyMessage) => {
         setIsListening(false);
+        isListeningRef.current = false;
         setLiveInterimText('');
         setMicError(friendlyMessage);
         onCatActionChange('idle');
       },
       onEnd: () => {
         setIsListening(false);
+        isListeningRef.current = false;
         if (!resolvedFinal && latestInterimList.length > 0) {
           resolvedFinal = true;
           handleEvaluateTranscripts(latestInterimList);
@@ -241,19 +255,76 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
 
   startMicrophoneRef.current = startMicrophone;
 
-  const handleToggleMicClick = () => {
-    if (isListening) {
+  const handleToggleMicClick = useCallback(() => {
+    if (isListeningRef.current) {
       stopMicrophone();
       onCatActionChange('idle');
     } else {
       startMicrophone();
     }
-  };
+  }, [stopMicrophone, onCatActionChange, startMicrophone]);
+
+  const handleSpeakWord = useCallback(() => {
+    if (isListeningRef.current) {
+      stopMicrophone();
+      onCatActionChange('idle');
+    }
+    speakReadingText(currentItemRef.current.word, langRef.current);
+  }, [stopMicrophone, onCatActionChange]);
+
+  const handleSpeakCatFeedback = useCallback(() => {
+    if (isListeningRef.current) {
+      stopMicrophone();
+      onCatActionChange('idle');
+    }
+    const activeEval = evaluationRef.current;
+    if (activeEval && activeEval.feedback) {
+      speakReadingText(activeEval.feedback, 'ru');
+    } else {
+      const target = currentItemRef.current;
+      const fallbackFeedback =
+        langRef.current === 'en' && target.hint
+          ? `Прочитай вслух английское слово. Перевод: ${target.hint}.`
+          : `Прочитай вслух слово ${target.word}.`;
+      speakReadingText(fallbackFeedback, 'ru');
+    }
+  }, [stopMicrophone, onCatActionChange]);
+
+  // Global Hotkeys: Alt + 1 (speak word), Alt + 2 (speak cat feedback), Alt + 3 (toggle mic unless Study room active)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      const activeEl = document.activeElement;
+      if (
+        activeEl instanceof HTMLElement &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Digit1' || e.key === '1') {
+        e.preventDefault();
+        handleSpeakWord();
+      } else if (e.code === 'Digit2' || e.key === '2') {
+        e.preventDefault();
+        handleSpeakCatFeedback();
+      } else if ((e.code === 'Digit3' || e.key === '3') && !isStudyRoomActive) {
+        e.preventDefault();
+        handleToggleMicClick();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleSpeakWord, handleSpeakCatFeedback, handleToggleMicClick, isStudyRoomActive]);
 
   const handleNextWord = () => {
     stopMicrophone();
     cancelReadingSpeech();
     setEvaluation(null);
+    evaluationRef.current = null;
     setMicError(null);
     rewardGivenForWordIdRef.current = null;
     onCatActionChange('idle');
@@ -263,6 +334,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   const handleRetryWord = () => {
     stopMicrophone();
     setEvaluation(null);
+    evaluationRef.current = null;
     setMicError(null);
     if (speechSupported) {
       startMicrophone();
@@ -273,13 +345,6 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
     stopMicrophone();
     setMicError(null);
     handleEvaluateTranscripts([currentItem.word]);
-  };
-
-  const handleSpeakWord = () => {
-    if (isListening) {
-      stopMicrophone();
-    }
-    speakReadingText(currentItem.word, lang);
   };
 
   const displayedWordText = showSyllables ? currentItem.syllables : currentItem.word;
@@ -406,22 +471,28 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           </div>
         )}
 
-        {/* Action Buttons: Listen Word + Microphone + Parent Confirm */}
+        {/* Action Buttons: Listen Word (Alt + 1) + Microphone (Alt + 3) + Parent Confirm */}
         <div className="flex items-center justify-center gap-3 flex-wrap mt-3">
           <button
             type="button"
             data-testid="listen-reading-word-btn"
             onClick={handleSpeakWord}
+            title="Озвучить текущее слово (Alt + 1)"
             className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-black text-sm border border-amber-300 transition active:scale-95 cursor-pointer"
           >
             <Volume2 className="w-5 h-5 text-amber-700" />
-            <span>🔊 Послушать слово</span>
+            <span>🔊 Послушать слово (Alt + 1)</span>
           </button>
 
           <button
             type="button"
             data-testid="reading-mic-btn"
             onClick={handleToggleMicClick}
+            title={
+              isStudyRoomActive
+                ? 'Нажми, чтобы включить или выключить микрофон чтения'
+                : 'Включить или выключить микрофон чтения (Alt + 3)'
+            }
             className={`flex items-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-md transition transform active:scale-95 cursor-pointer ${
               isListening
                 ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300 animate-pulse'
@@ -431,12 +502,16 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
             {isListening ? (
               <>
                 <MicOff className="w-5 h-5" />
-                <span>Слушаю... (нажми, чтобы остановить)</span>
+                <span>
+                  Слушаю... {isStudyRoomActive ? '(остановить)' : '(Alt + 3 — стоп)'}
+                </span>
               </>
             ) : (
               <>
                 <Mic className="w-5 h-5" />
-                <span>Нажми и прочитай слово</span>
+                <span>
+                  Нажми и прочитай слово {isStudyRoomActive ? '' : '(Alt + 3)'}
+                </span>
               </>
             )}
           </button>
@@ -556,13 +631,26 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
               </div>
             </div>
 
-            {/* Kind Russian Feedback */}
-            <p
-              data-testid="reading-evaluation-feedback"
-              className="text-xs sm:text-sm font-bold leading-relaxed mb-4"
-            >
-              {evaluation.feedback}
-            </p>
+            {/* Kind Russian Feedback + Speak Feedback Button (Alt + 2) */}
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <p
+                data-testid="reading-evaluation-feedback"
+                className="text-xs sm:text-sm font-bold leading-relaxed"
+              >
+                {evaluation.feedback}
+              </p>
+
+              <button
+                type="button"
+                data-testid="reading-speak-feedback-btn"
+                onClick={handleSpeakCatFeedback}
+                title="Озвучить отзыв и подсказку котика (Alt + 2)"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 font-black text-xs border border-slate-300 shadow-2xs transition active:scale-95 shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                <Volume2 className="w-4 h-4 text-teal-600" />
+                <span>🔊 Озвучить (Alt + 2)</span>
+              </button>
+            </div>
 
             {/* Retry / Next Word Buttons */}
             <div className="flex items-center justify-end gap-2.5 flex-wrap">

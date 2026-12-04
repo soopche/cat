@@ -6,6 +6,7 @@ import {
   computePhoneticSimilarity,
   matchKaraokeProgress,
   tokenizeStoryWords,
+  sanitizeCustomReadingText,
   getSpeechLocale,
 } from './readingEngine';
 
@@ -23,49 +24,92 @@ test('READING_WORDS has >= 24 words per level for RU and EN and READING_TEXTS ha
 });
 
 test('evaluateSpokenWord handles exact matches, syllable-by-syllable reading ("ко ро ва"), and phonetic smoothing', () => {
-  // Exact match
   const exact = evaluateSpokenWord('КОРОВА', ['корова'], 'ru', 'КО-РО-ВА');
   assert.equal(exact.status, 'correct');
   assert.equal(exact.score, 100);
   assert.ok(exact.charMatches.every((c) => c.matched));
 
-  // Syllable-by-syllable reading ("ко ро ва" -> joined to "корова")
   const bySyllables = evaluateSpokenWord('КОРОВА', ['ко ро ва'], 'ru', 'КО-РО-ВА');
   assert.equal(bySyllables.status, 'correct');
   assert.equal(bySyllables.score, 100);
 
-  // Soft phonetic variation in Russian (unstressed 'а' instead of 'о': "карова")
   const phoneticRu = evaluateSpokenWord('КОРОВА', ['карова'], 'ru', 'КО-РО-ВА');
   assert.equal(phoneticRu.status, 'correct');
   assert.ok(phoneticRu.score >= 88);
 
-  // Missing ending ("кора" instead of "КОРОВА") -> status 'close' or 'retry' with specific missing ending feedback
   const missingEnd = evaluateSpokenWord('КОРОВА', ['кора'], 'ru', 'КО-РО-ВА');
   assert.notEqual(missingEnd.status, 'correct');
   assert.ok(missingEnd.feedback.includes('КО-РО-ВА'));
 
-  // English evaluation and syllable concatenation ("ba na na" -> "BANANA")
   const enSyllables = evaluateSpokenWord('BANANA', ['ba na na'], 'en', 'BA-NA-NA');
   assert.equal(enSyllables.status, 'correct');
   assert.equal(enSyllables.score, 100);
 
-  // Similarity check
   assert.ok(computePhoneticSimilarity('МЕДВЕДЬ', 'медвет', 'ru') >= 85);
 });
 
-test('matchKaraokeProgress advances pointer across matched and lookahead-skipped words at child tempo', () => {
-  const storyTokens = tokenizeStoryWords('У нас живёт рыжий котик. Утром котик пьёт молоко.');
+test('matchKaraokeProgress prevents false word skipping on duplicate/similar words ("рыжий котик. Утром котик пьёт") and requires confirmed bigram to skip', () => {
+  const storyTokens = tokenizeStoryWords('У нас живёт рыжий котик. Утром котик пьёт тёплое молоко.');
+  // 0: у, 1: нас, 2: живет, 3: рыжий, 4: котик, 5: утром, 6: котик, 7: пьет, 8: теплое, 9: молоко
   const expectedWords = storyTokens.map((t) => t.clean);
 
-  // Reading the first three words
-  const step1 = matchKaraokeProgress(expectedWords, 0, 'у нас живет', 'ru');
-  assert.equal(step1.nextIndex, 3);
-  assert.equal(step1.steps.length, 3);
+  // 1. Reading the first 4 words sequentially ("у нас живет рыжий")
+  const step1 = matchKaraokeProgress(expectedWords, 0, 'у нас живет рыжий', 'ru');
+  assert.equal(step1.nextIndex, 4);
+  assert.equal(step1.consumedTokenCount, 4);
   assert.ok(step1.steps.every((s) => s.status === 'matched'));
 
-  // Child skips "рыжий" and says "котик" (lookahead offset +1)
-  const step2 = matchKaraokeProgress(expectedWords, 3, 'котик', 'ru');
+  // 2. Child says "котик" at index 4 (first "котик"):
+  // Must advance ONLY to index 5 ("утром"), NEVER skip "утром" or match the second "котик" at index 6!
+  const step2 = matchKaraokeProgress(expectedWords, 4, 'котик', 'ru');
   assert.equal(step2.nextIndex, 5);
-  assert.equal(step2.steps[0].status, 'skipped');
-  assert.equal(step2.steps[1].status, 'matched');
+  assert.equal(step2.steps.length, 1);
+  assert.equal(step2.steps[0].index, 4);
+  assert.equal(step2.steps[0].status, 'matched');
+
+  // 3. Even if an echo or single token "котик" arrives while pointer is at index 5 ("утром"),
+  // single-word lookahead jump is strictly forbidden -> cursor stays calmly at index 5 ("утром")!
+  const echoAttempt = matchKaraokeProgress(expectedWords, 5, 'котик', 'ru');
+  assert.equal(echoAttempt.nextIndex, 5);
+  assert.equal(echoAttempt.steps.length, 0);
+
+  // 4. Skipping 1 word ("утром" at index 5) is allowed ONLY if a confirmed 2-word bigram
+  // ("котик пьет", matching index 6 AND index 7) arrives consecutively:
+  const confirmedBigram = matchKaraokeProgress(expectedWords, 5, 'котик пьет', 'ru');
+  assert.equal(confirmedBigram.nextIndex, 8);
+  assert.equal(confirmedBigram.steps.length, 3);
+  assert.equal(confirmedBigram.steps[0].index, 5);
+  assert.equal(confirmedBigram.steps[0].status, 'skipped');
+  assert.equal(confirmedBigram.steps[1].index, 6);
+  assert.equal(confirmedBigram.steps[1].status, 'matched');
+  assert.equal(confirmedBigram.steps[2].index, 7);
+  assert.equal(confirmedBigram.steps[2].status, 'matched');
+
+  // 5. At the second-to-last word (index 8: "теплое", index 9: "молоко"),
+  // saying the final word "молоко" advances to the end:
+  const finalStep = matchKaraokeProgress(expectedWords, 8, 'молоко', 'ru');
+  assert.equal(finalStep.nextIndex, 10);
+  assert.equal(finalStep.steps[0].status, 'skipped');
+  assert.equal(finalStep.steps[1].status, 'matched');
+
+  // 6. English anti-skip check ("I have a little orange cat. My cat likes warm milk.")
+  const enTokens = tokenizeStoryWords('I have a little orange cat. My cat likes warm milk.');
+  const enExpected = enTokens.map((t) => t.clean);
+  // index 5 is first "cat", index 6 is "my", index 7 is second "cat"
+  const enAtFirstCat = matchKaraokeProgress(enExpected, 5, 'cat', 'en');
+  assert.equal(enAtFirstCat.nextIndex, 6);
+  const enEchoCat = matchKaraokeProgress(enExpected, 6, 'cat', 'en');
+  assert.equal(enEchoCat.nextIndex, 6); // stays on "my", does NOT skip "my"
+});
+
+test('sanitizeCustomReadingText cleans line breaks and preserves punctuation on display tokens', () => {
+  const raw = '  Привет,   пушистый\nкотик! \r\n Как   твои дела? ';
+  const cleaned = sanitizeCustomReadingText(raw);
+  assert.equal(cleaned, 'Привет, пушистый котик! Как твои дела?');
+  const tokens = tokenizeStoryWords(cleaned);
+  assert.equal(tokens.length, 6);
+  assert.equal(tokens[0].display, 'Привет,');
+  assert.equal(tokens[0].clean, 'привет');
+  assert.equal(tokens[2].display, 'котик!');
+  assert.equal(tokens[2].clean, 'котик');
 });

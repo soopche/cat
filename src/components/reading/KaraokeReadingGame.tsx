@@ -9,6 +9,10 @@ import {
   Trophy,
   Eye,
   EyeOff,
+  FileText,
+  Upload,
+  Trash2,
+  Edit3,
 } from 'lucide-react';
 import {
   READING_TEXTS,
@@ -20,6 +24,7 @@ import {
   SpeechRecognitionController,
   matchKaraokeProgress,
   tokenizeStoryWords,
+  sanitizeCustomReadingText,
   speakReadingText,
   cancelReadingSpeech,
   StoryToken,
@@ -35,6 +40,7 @@ interface KaraokeReadingGameProps {
   lang: ReadingLanguage;
   soundEnabled: boolean;
   speechSupported: boolean;
+  isStudyRoomActive?: boolean;
   onAddXp: (amount: number) => void;
   onWordCompleted: (
     wordsCount?: number,
@@ -44,10 +50,52 @@ interface KaraokeReadingGameProps {
   onCatActionChange: (action: CatAction) => void;
 }
 
+interface StoredCustomStory {
+  title: string;
+  text: string;
+}
+
+function getCustomStoryStorageKey(lang: ReadingLanguage): string {
+  return `typecat_reading_custom_${lang}_v1`;
+}
+
+function loadStoredCustomStory(lang: ReadingLanguage): StoredCustomStory | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(getCustomStoryStorageKey(lang));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const cleanText = sanitizeCustomReadingText(parsed?.text || '');
+    if (!cleanText) return null;
+    const defaultTitle = lang === 'en' ? 'My Custom Text' : 'Мой свой текст';
+    return {
+      title: (parsed?.title || '').trim() || defaultTitle,
+      text: cleanText,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredCustomStory(lang: ReadingLanguage, story: StoredCustomStory | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = getCustomStoryStorageKey(lang);
+    if (!story || !story.text.trim()) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(story));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   lang,
   soundEnabled,
   speechSupported,
+  isStudyRoomActive = false,
   onAddXp,
   onWordCompleted,
   onCatActionChange,
@@ -56,9 +104,28 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   const [selectedStoryId, setSelectedStoryId] = useState<string>(stories[0]?.id || '');
   const [showStoryTranslation, setShowStoryTranslation] = useState<boolean>(false);
 
+  // Custom story state persisted per language ('ru' / 'en')
+  const [customStory, setCustomStory] = useState<StoredCustomStory | null>(() =>
+    loadStoredCustomStory(lang)
+  );
+  const [isCustomEditorOpen, setIsCustomEditorOpen] = useState<boolean>(false);
+  const [customTitleDraft, setCustomTitleDraft] = useState<string>('');
+  const [customTextDraft, setCustomTextDraft] = useState<string>('');
+  const [customTextError, setCustomTextError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const currentStory: ReadingStoryItem = useMemo(() => {
+    if (selectedStoryId === 'custom' && customStory && customStory.text) {
+      return {
+        id: 'custom',
+        title: customStory.title,
+        difficulty: 'easy',
+        emoji: '📝',
+        text: customStory.text,
+      };
+    }
     return stories.find((s) => s.id === selectedStoryId) || stories[0];
-  }, [stories, selectedStoryId]);
+  }, [stories, selectedStoryId, customStory]);
 
   const tokens: StoryToken[] = useMemo(() => {
     return tokenizeStoryWords(currentStory?.text || '');
@@ -85,6 +152,10 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   langRef.current = lang;
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const isListeningRef = useRef<boolean>(isListening);
+  isListeningRef.current = isListening;
+  const isFinishedRef = useRef<boolean>(isFinished);
+  isFinishedRef.current = isFinished;
   const recognitionRef = useRef<SpeechRecognitionController | null>(null);
   const keepListeningRef = useRef<boolean>(false);
   const rewardedWordIndicesRef = useRef<Set<number>>(new Set());
@@ -97,6 +168,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
       recognitionRef.current = null;
     }
     setIsListening(false);
+    isListeningRef.current = false;
   }, []);
 
   const resetStoryProgress = useCallback(() => {
@@ -108,13 +180,20 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     setHeardWordsPreview([]);
     setMicError(null);
     setIsFinished(false);
+    isFinishedRef.current = false;
     rewardedWordIndicesRef.current.clear();
     storyFinishedRewardGivenRef.current = false;
     onCatActionChange('idle');
   }, [stopKaraokeMic, onCatActionChange]);
 
-  // Reset when language or story changes, and clean up on unmount
+  // Reload custom story and reset when language changes
   useEffect(() => {
+    const saved = loadStoredCustomStory(lang);
+    setCustomStory(saved);
+    setCustomTitleDraft(saved?.title || '');
+    setCustomTextDraft(saved?.text || '');
+    setIsCustomEditorOpen(false);
+    setCustomTextError(null);
     setSelectedStoryId(READING_TEXTS[lang][0]?.id || '');
   }, [lang]);
 
@@ -124,7 +203,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
       stopKaraokeMic();
       cancelReadingSpeech();
     };
-  }, [selectedStoryId, lang, resetStoryProgress, stopKaraokeMic]);
+  }, [selectedStoryId, customStory?.text, lang, resetStoryProgress, stopKaraokeMic]);
 
   const completeStoryIfDone = useCallback(
     (nextIdx: number) => {
@@ -132,6 +211,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
       if (total > 0 && nextIdx >= total) {
         stopKaraokeMic();
         setIsFinished(true);
+        isFinishedRef.current = true;
         onCatActionChange('dance');
         launchConfetti();
         if (soundEnabledRef.current) {
@@ -162,18 +242,24 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     [onAddXp, onWordCompleted]
   );
 
-  const handleSpokenChunk = useCallback(
-    (spokenText: string) => {
-      if (!spokenText) return;
+  /**
+   * Processes only the newly arrived unconsumed tokens from SpeechRecognition.
+   * Returns 'all' whenever currentIndex advances so the current transcript prefix
+   * can never re-trigger against future words.
+   */
+  const handleUnconsumedKaraokeTokens = useCallback(
+    (unconsumedTokens: string[]): number | 'all' => {
+      if (!unconsumedTokens || unconsumedTokens.length === 0) return 0;
+
       const match = matchKaraokeProgress(
         expectedWordsRef.current,
         currentIndexRef.current,
-        spokenText,
+        unconsumedTokens,
         langRef.current
       );
 
       if (match.lastHeardWords.length > 0) {
-        setHeardWordsPreview(match.lastHeardWords);
+        setHeardWordsPreview((prev) => [...prev, ...match.lastHeardWords].slice(-5));
       }
 
       if (match.steps.length > 0 && match.nextIndex > currentIndexRef.current) {
@@ -199,7 +285,12 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         }
         onCatActionChange('love');
         completeStoryIfDone(match.nextIndex);
+
+        // Consume all tokens up to the matched position (and flush any old noise before it)
+        return match.consumedTokenCount > 0 ? match.consumedTokenCount : 'all';
       }
+
+      return 0;
     },
     [rewardMatchedWord, onCatActionChange, completeStoryIfDone]
   );
@@ -217,6 +308,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     }
 
     stopKaraokeMic();
+    cancelReadingSpeech();
     setMicError(null);
     keepListeningRef.current = true;
     onCatActionChange('smart');
@@ -227,12 +319,10 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         continuous: true,
         onStart: () => {
           setIsListening(true);
+          isListeningRef.current = true;
         },
-        onInterim: (_alternatives, latestChunk) => {
-          handleSpokenChunk(latestChunk);
-        },
-        onFinal: (_alternatives, latestChunk) => {
-          handleSpokenChunk(latestChunk);
+        onKaraokeTokens: (unconsumedTokens) => {
+          return handleUnconsumedKaraokeTokens(unconsumedTokens);
         },
         onError: (friendlyMessage, rawCode) => {
           if (rawCode === 'no-speech' && keepListeningRef.current) {
@@ -240,11 +330,11 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           }
           keepListeningRef.current = false;
           setIsListening(false);
+          isListeningRef.current = false;
           setMicError(friendlyMessage);
           onCatActionChange('idle');
         },
         onEnd: () => {
-          // If continuous listening stopped prematurely while child is still reading, gently restart
           if (
             keepListeningRef.current &&
             currentIndexRef.current < expectedWordsRef.current.length
@@ -261,6 +351,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
             }
           }
           setIsListening(false);
+          isListeningRef.current = false;
         },
       });
 
@@ -269,28 +360,109 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     };
 
     launchSession();
-  }, [speechSupported, resetStoryProgress, stopKaraokeMic, onCatActionChange, handleSpokenChunk]);
+  }, [
+    speechSupported,
+    resetStoryProgress,
+    stopKaraokeMic,
+    onCatActionChange,
+    handleUnconsumedKaraokeTokens,
+  ]);
 
-  const handleToggleMic = () => {
-    if (isListening) {
+  const handleToggleMic = useCallback(() => {
+    if (isListeningRef.current) {
       stopKaraokeMic();
       onCatActionChange('idle');
     } else {
       startKaraokeMic();
     }
-  };
+  }, [stopKaraokeMic, onCatActionChange, startKaraokeMic]);
 
-  const handleSpeakCurrentWord = () => {
-    const activeToken = tokens[currentIndex];
+  const handleSpeakCurrentWord = useCallback(() => {
+    const activeToken = tokensRef.current[currentIndexRef.current];
     if (!activeToken) return;
-    if (isListening) {
+    if (isListeningRef.current) {
       stopKaraokeMic();
+      onCatActionChange('idle');
     }
-    speakReadingText(activeToken.clean, lang);
-  };
+    speakReadingText(activeToken.clean, langRef.current);
+  }, [stopKaraokeMic, onCatActionChange]);
+
+  const totalWords = tokens.length;
+  const completedCount = Math.min(currentIndex, totalWords);
+  const progressPercent = totalWords > 0 ? Math.round((completedCount / totalWords) * 100) : 0;
+
+  const matchedCount = useMemo(() => {
+    return Object.values(wordStatuses).filter((s) => s === 'matched').length;
+  }, [wordStatuses]);
+
+  const accuracyPercent = useMemo(() => {
+    if (completedCount === 0) return 100;
+    return Math.round((matchedCount / completedCount) * 100);
+  }, [matchedCount, completedCount]);
+
+  const handleSpeakCatFeedback = useCallback(() => {
+    if (isListeningRef.current) {
+      stopKaraokeMic();
+      onCatActionChange('idle');
+    }
+    if (isFinishedRef.current) {
+      speakReadingText(
+        `История прочитана до конца! Молодец! Прочитано слов: ${matchedCount} из ${totalWords}. Точность: ${accuracyPercent} процентов.`,
+        'ru'
+      );
+      return;
+    }
+    const activeToken = tokensRef.current[currentIndexRef.current];
+    if (activeToken) {
+      speakReadingText(
+        `Сейчас читаем слово: ${activeToken.clean}. Прочитано ${completedCount} из ${totalWords} слов.`,
+        'ru'
+      );
+    }
+  }, [stopKaraokeMic, onCatActionChange, matchedCount, totalWords, accuracyPercent, completedCount]);
+
+  // Global Hotkeys: Alt + 1 (speak current word), Alt + 2 (speak cat feedback), Alt + 3 (toggle mic unless Study room active)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      const activeEl = document.activeElement;
+      if (
+        isCustomEditorOpen ||
+        (activeEl instanceof HTMLElement &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.isContentEditable))
+      ) {
+        return;
+      }
+
+      if (e.code === 'Digit1' || e.key === '1') {
+        e.preventDefault();
+        handleSpeakCurrentWord();
+      } else if (e.code === 'Digit2' || e.key === '2') {
+        e.preventDefault();
+        handleSpeakCatFeedback();
+      } else if ((e.code === 'Digit3' || e.key === '3') && !isStudyRoomActive) {
+        e.preventDefault();
+        if (!isFinishedRef.current) {
+          handleToggleMic();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isCustomEditorOpen,
+    handleSpeakCurrentWord,
+    handleSpeakCatFeedback,
+    handleToggleMic,
+    isStudyRoomActive,
+  ]);
 
   const handleSkipCurrentWord = () => {
     if (currentIndex >= tokens.length) return;
+    recognitionRef.current?.consumeCurrentTranscriptTail();
     const idx = currentIndex;
     const nextIdx = idx + 1;
     setWordStatuses((prev) => ({ ...prev, [idx]: 'skipped' }));
@@ -301,6 +473,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
 
   const handleParentConfirmStep = () => {
     if (currentIndex >= tokens.length) return;
+    recognitionRef.current?.consumeCurrentTranscriptTail();
     const idx = currentIndex;
     const tokenObj = tokens[idx];
     const nextIdx = idx + 1;
@@ -317,58 +490,139 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     completeStoryIfDone(nextIdx);
   };
 
-  const totalWords = tokens.length;
-  const completedCount = Math.min(currentIndex, totalWords);
-  const progressPercent = totalWords > 0 ? Math.round((completedCount / totalWords) * 100) : 0;
+  // --- Custom Text Editor Handlers ---
+  const handleOpenCustomTextPanel = () => {
+    stopKaraokeMic();
+    cancelReadingSpeech();
+    setCustomTextError(null);
+    if (!customTextDraft && customStory) {
+      setCustomTitleDraft(customStory.title);
+      setCustomTextDraft(customStory.text);
+    }
+    setIsCustomEditorOpen((prev) => !prev);
+  };
 
-  const matchedCount = useMemo(() => {
-    return Object.values(wordStatuses).filter((s) => s === 'matched').length;
-  }, [wordStatuses]);
+  const handleCustomFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = String(event.target?.result || '');
+      const sanitized = sanitizeCustomReadingText(content);
+      if (sanitized) {
+        const cleanFileName = file.name.replace(/\.txt$/i, '').trim();
+        const nextTitle =
+          cleanFileName || (lang === 'en' ? 'My Uploaded Text' : 'Загруженный текст');
+        setCustomTitleDraft(nextTitle);
+        setCustomTextDraft(sanitized);
+        setCustomTextError(null);
+      } else {
+        setCustomTextError('Файл пуст или не содержит слов для чтения.');
+      }
+    };
+    reader.readAsText(file, 'UTF-8');
+    e.target.value = '';
+  };
 
-  const accuracyPercent = useMemo(() => {
-    if (completedCount === 0) return 100;
-    return Math.round((matchedCount / completedCount) * 100);
-  }, [matchedCount, completedCount]);
+  const handleApplyCustomText = (e: React.FormEvent) => {
+    e.preventDefault();
+    const sanitized = sanitizeCustomReadingText(customTextDraft);
+    const parsedTokens = tokenizeStoryWords(sanitized);
+    if (!sanitized || parsedTokens.length === 0) {
+      setCustomTextError('Пожалуйста, введите или загрузите текст хотя бы из одного слова.');
+      return;
+    }
+    const defaultTitle = lang === 'en' ? 'My Custom Text' : 'Мой свой текст';
+    const nextStory: StoredCustomStory = {
+      title: customTitleDraft.trim() || defaultTitle,
+      text: sanitized,
+    };
+    setCustomStory(nextStory);
+    saveStoredCustomStory(lang, nextStory);
+    setSelectedStoryId('custom');
+    setIsCustomEditorOpen(false);
+    setCustomTextError(null);
+  };
+
+  const handleClearCustomText = () => {
+    setCustomTitleDraft('');
+    setCustomTextDraft('');
+    setCustomTextError(null);
+    setCustomStory(null);
+    saveStoredCustomStory(lang, null);
+    if (selectedStoryId === 'custom') {
+      setSelectedStoryId(stories[0]?.id || '');
+    }
+  };
 
   return (
     <div className="w-full flex flex-col gap-4">
-      {/* Story Selector Bar */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".txt,text/plain"
+        onChange={handleCustomFileUpload}
+        className="hidden"
+      />
+
+      {/* Story Selector Bar + Custom Text Trigger */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3 sm:p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-xs sm:text-sm font-black text-slate-700">
-            📖 Выбери добрую историю для чтения:
+            📖 Выбери добрую историю или загрузи свой текст:
           </span>
-          {lang === 'en' && currentStory?.hint && (
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {lang === 'en' && currentStory?.hint && (
+              <button
+                type="button"
+                data-testid="karaoke-toggle-translation-btn"
+                onClick={() => setShowStoryTranslation((prev) => !prev)}
+                className="flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+              >
+                {showStoryTranslation ? (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>Скрыть перевод истории</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Показать перевод истории</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              data-testid="karaoke-toggle-translation-btn"
-              onClick={() => setShowStoryTranslation((prev) => !prev)}
-              className="flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-2.5 py-1 rounded-lg transition cursor-pointer"
+              data-testid="karaoke-custom-text-btn"
+              onClick={handleOpenCustomTextPanel}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer whitespace-nowrap ${
+                selectedStoryId === 'custom' || isCustomEditorOpen
+                  ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+              }`}
             >
-              {showStoryTranslation ? (
-                <>
-                  <EyeOff className="w-3.5 h-3.5" />
-                  <span>Скрыть перевод истории</span>
-                </>
-              ) : (
-                <>
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Показать перевод истории</span>
-                </>
-              )}
+              <FileText className="w-4 h-4 text-amber-700" />
+              <span>📝 Свой текст</span>
             </button>
-          )}
+          </div>
         </div>
 
+        {/* Built-in Stories + Saved Custom Story Card */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {stories.map((story) => {
-            const isSelected = story.id === currentStory?.id;
+            const isSelected = story.id === currentStory?.id && selectedStoryId !== 'custom';
             return (
               <button
                 key={story.id}
                 type="button"
                 data-testid={`karaoke-story-${story.id}`}
-                onClick={() => setSelectedStoryId(story.id)}
+                onClick={() => {
+                  setSelectedStoryId(story.id);
+                  setIsCustomEditorOpen(false);
+                }}
                 className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer ${
                   isSelected
                     ? 'bg-teal-50 text-teal-900 border-teal-400 shadow-2xs'
@@ -385,7 +639,129 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               </button>
             );
           })}
+
+          {customStory && (
+            <button
+              type="button"
+              data-testid="karaoke-story-custom"
+              onClick={() => {
+                setSelectedStoryId('custom');
+                setIsCustomEditorOpen(false);
+              }}
+              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer ${
+                selectedStoryId === 'custom'
+                  ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
+                  : 'bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 border-amber-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <span className="text-lg shrink-0">📝</span>
+                <span className="truncate">{customStory.title}</span>
+              </span>
+              <span className="text-[11px] font-bold text-amber-700 shrink-0">Свой</span>
+            </button>
+          )}
         </div>
+
+        {/* Collapsible Custom Text Editor Panel */}
+        {isCustomEditorOpen && (
+          <form
+            data-testid="karaoke-custom-editor-panel"
+            onSubmit={handleApplyCustomText}
+            className="mt-2 bg-amber-50/70 border border-amber-300 rounded-2xl p-4 flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs sm:text-sm font-black text-amber-950">
+                📝 Добавь свой текст для Караоке-чтения ({lang === 'en' ? 'на английском' : 'на русском'}):
+              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  data-testid="karaoke-upload-txt-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-950 font-black text-xs border border-amber-300 transition cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Загрузить .txt файл</span>
+                </button>
+
+                {(customTextDraft || customStory) && (
+                  <button
+                    type="button"
+                    data-testid="karaoke-clear-custom-text-btn"
+                    onClick={handleClearCustomText}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 font-bold text-xs border border-rose-200 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Очистить</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                data-testid="karaoke-custom-title-input"
+                value={customTitleDraft}
+                onChange={(e) => setCustomTitleDraft(e.target.value)}
+                maxLength={60}
+                placeholder={
+                  lang === 'en' ? 'Название текста (необязательно)...' : 'Название текста (необязательно)...'
+                }
+                aria-label="Название своего текста"
+                className="sm:w-64 px-3 py-2 rounded-xl bg-white border border-amber-300 text-slate-800 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+              <span className="text-[11px] font-bold text-amber-800 self-center">
+                Текст сохраняется автоматически и не пропадёт после обновления страницы.
+              </span>
+            </div>
+
+            <textarea
+              data-testid="karaoke-custom-textarea"
+              value={customTextDraft}
+              onChange={(e) => {
+                setCustomTextDraft(e.target.value);
+                if (customTextError) setCustomTextError(null);
+              }}
+              rows={4}
+              maxLength={3000}
+              placeholder={
+                lang === 'en'
+                  ? 'Paste or type any English text or story here...'
+                  : 'Вставь или напиши сюда любой рассказ, сказку или упражнение для чтения вслух...'
+              }
+              aria-label="Поле ввода своего текста для чтения"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-amber-300 text-slate-900 text-sm font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-400"
+            />
+
+            {customTextError && (
+              <div
+                data-testid="karaoke-custom-error"
+                className="text-xs font-black text-rose-700"
+              >
+                {customTextError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setIsCustomEditorOpen(false)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs border border-slate-300 transition cursor-pointer"
+              >
+                Закрыть
+              </button>
+              <button
+                type="submit"
+                data-testid="karaoke-apply-custom-text-btn"
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs sm:text-sm shadow-2xs transition cursor-pointer"
+              >
+                Начать читать этот текст
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Main Karaoke Reading Board */}
@@ -393,10 +769,27 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         {/* Progress Header */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 flex-wrap text-xs sm:text-sm font-black">
-            <span className="text-slate-700 flex items-center gap-1.5">
-              <span>{currentStory?.emoji}</span>
-              <span>{currentStory?.title}</span>
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-slate-700 flex items-center gap-1.5">
+                <span>{currentStory?.emoji}</span>
+                <span data-testid="karaoke-active-story-title">{currentStory?.title}</span>
+              </span>
+              {selectedStoryId === 'custom' && (
+                <button
+                  type="button"
+                  data-testid="karaoke-edit-custom-btn"
+                  onClick={() => {
+                    stopKaraokeMic();
+                    setIsCustomEditorOpen(true);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold border border-amber-300 transition cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  <span>Изменить свой текст</span>
+                </button>
+              )}
+            </div>
+
             <span
               data-testid="karaoke-progress-label"
               className="text-teal-800 font-mono tabular-nums"
@@ -440,7 +833,13 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 key={token.index}
                 data-testid={`karaoke-word-${token.index}`}
                 data-state={isPast ? status || 'matched' : isCurrent ? 'current' : 'upcoming'}
-                onClick={() => speakReadingText(token.clean, lang)}
+                onClick={() => {
+                  if (isListeningRef.current) {
+                    stopKaraokeMic();
+                    onCatActionChange('idle');
+                  }
+                  speakReadingText(token.clean, lang);
+                }}
                 title="Нажми на слово, чтобы послушать его произношение"
                 className={`px-3 py-1.5 rounded-xl text-lg sm:text-2xl font-black border transition-all duration-200 cursor-pointer select-none ${wordStyle}`}
               >
@@ -468,6 +867,11 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               data-testid="karaoke-toggle-mic-btn"
               onClick={handleToggleMic}
               disabled={isFinished}
+              title={
+                isStudyRoomActive
+                  ? 'Старт или пауза микрофона чтения'
+                  : 'Старт или пауза микрофона чтения (Alt + 3)'
+              }
               className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-black text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 ${
                 isListening
                   ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300 animate-pulse'
@@ -477,12 +881,12 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               {isListening ? (
                 <>
                   <MicOff className="w-4 h-4" />
-                  <span>Пауза чтения</span>
+                  <span>Пауза чтения {isStudyRoomActive ? '' : '(Alt + 3)'}</span>
                 </>
               ) : (
                 <>
                   <Mic className="w-4 h-4" />
-                  <span>🎤 Старт / Пауза чтения</span>
+                  <span>🎤 Старт / Пауза {isStudyRoomActive ? '' : '(Alt + 3)'}</span>
                 </>
               )}
             </button>
@@ -492,10 +896,22 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               data-testid="karaoke-speak-word-btn"
               onClick={handleSpeakCurrentWord}
               disabled={isFinished}
+              title="Озвучить текущее подсвеченное слово (Alt + 1)"
               className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 disabled:opacity-40 text-amber-950 font-black text-xs border border-amber-300 transition active:scale-95 cursor-pointer"
             >
               <Volume2 className="w-4 h-4 text-amber-700" />
-              <span>🔊 Озвучить текущее слово</span>
+              <span>🔊 Озвучить слово (Alt + 1)</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="karaoke-speak-feedback-btn"
+              onClick={handleSpeakCatFeedback}
+              title="Озвучить подсказку или отзыв котика (Alt + 2)"
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs border border-slate-300 transition active:scale-95 cursor-pointer"
+            >
+              <Volume2 className="w-4 h-4 text-teal-600" />
+              <span>🔊 Отзыв котика (Alt + 2)</span>
             </button>
 
             <button
@@ -547,7 +963,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 ? heardWordsPreview.join(' · ')
                 : isListening
                 ? 'слушаю твой голос...'
-                : 'нажми «Старт чтения» или «Прочитал(а) слово вслух»'}
+                : 'нажми «Старт / Пауза» (Alt + 3) или «Прочитал(а) слово вслух»'}
             </b>
           </span>
           <span className="text-slate-500 tabular-nums">
@@ -576,13 +992,23 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               <b className="tabular-nums">{totalWords}</b> · Итоговая точность:{' '}
               <b className="tabular-nums">{accuracyPercent}%</b> · Бонус за историю: <b>+25 XP</b>
             </p>
-            <button
-              type="button"
-              onClick={resetStoryProgress}
-              className="mt-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-2xs transition cursor-pointer"
-            >
-              🔄 Прочитать историю ещё раз
-            </button>
+            <div className="mt-2 flex items-center justify-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={handleSpeakCatFeedback}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-100 text-emerald-900 font-black text-xs sm:text-sm border border-emerald-300 transition cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4 text-emerald-700" />
+                <span>🔊 Озвучить результат (Alt + 2)</span>
+              </button>
+              <button
+                type="button"
+                onClick={resetStoryProgress}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-2xs transition cursor-pointer"
+              >
+                🔄 Прочитать историю ещё раз
+              </button>
+            </div>
           </div>
         )}
       </div>

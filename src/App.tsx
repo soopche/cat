@@ -2338,6 +2338,7 @@ export default function App() {
                 onAddXp={handleAddXp}
                 onWordCompleted={handleWordCompletedInAnyMode}
                 isRewardMode={isRewardMode}
+                isStudyRoomActive={isStudyRoomActive}
               />
             </React.Suspense>
           )}

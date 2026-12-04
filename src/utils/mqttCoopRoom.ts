@@ -9,7 +9,7 @@ export const TOPIC_NAMESPACE = 'vox-arcanum-game-2026/typecat';
 export const HEARTBEAT_INTERVAL_MS = 500;
 export const PLAYER_TIMEOUT_MS = 3000;
 
-export type CoopActiveMode = 'classic_pet' | 'speed_text' | 'word_goal' | 'letter_sprint' | 'cat_chat' | 'global_chat';
+export type CoopActiveMode = 'classic_pet' | 'speed_text' | 'word_goal' | 'letter_sprint' | 'cat_chat' | 'global_chat' | 'reading';
 export type RoomParticipantRole = 'player' | 'teacher' | 'student';
 
 export interface CoopPlayerState {
@@ -48,6 +48,19 @@ export interface CoopPlayerState {
   learnedLettersList?: string;
   recentCompletedWords?: string[];
   isVoiceTalking?: boolean;
+  // Reading mode live telemetry & Co-op race state
+  readingSubMode?: 'words' | 'karaoke';
+  readingLang?: 'ru' | 'en';
+  readingTitle?: string;
+  readingExpectedWord?: string;
+  readingHeardText?: string;
+  readingLastScore?: number;
+  readingLastStatus?: 'correct' | 'close' | 'retry' | 'idle';
+  readingLastFeedback?: string;
+  readingWordsRead?: number;
+  readingWordsTotal?: number;
+  readingErrorsCount?: number;
+  readingIsMicListening?: boolean;
   updatedAt: number;
 }
 
@@ -67,6 +80,17 @@ export interface CoopGameConfig {
   sprintMinutesLimit?: number;
   sprintSequence?: { letter: string; words: string[] }[];
   sprintStartedAt?: number;
+  // ReadingMode shared state
+  readingSubMode?: 'words' | 'karaoke';
+  readingLang?: 'ru' | 'en';
+  readingDifficulty?: 'easy' | 'medium' | 'hard';
+  readingShowSyllables?: boolean;
+  readingWordIds?: string[];
+  readingWordRaceCount?: number;
+  readingTextId?: string;
+  readingCustomTitle?: string;
+  readingCustomText?: string;
+  readingRoundId?: string;
 }
 
 export type TeacherNotificationTone = 'hurry' | 'praise' | 'attention' | 'task';
@@ -339,9 +363,17 @@ export function determineCoopWinner(
     return 'tie';
   }
 
-  // For speed_text and word_goal, whoever finished first (or higher WPM if simultaneous) wins
+  // For speed_text, word_goal, and reading, whoever finished first wins
   if (self.finishedAt && partner.finishedAt && Math.abs(self.finishedAt - partner.finishedAt) > 300) {
     return self.finishedAt < partner.finishedAt ? 'self' : 'partner';
+  }
+  if (self.mode === 'reading') {
+    if (self.elapsedSeconds > 0 && partner.elapsedSeconds > 0 && self.elapsedSeconds !== partner.elapsedSeconds) {
+      return self.elapsedSeconds < partner.elapsedSeconds ? 'self' : 'partner';
+    }
+    if (self.accuracy !== partner.accuracy) {
+      return self.accuracy > partner.accuracy ? 'self' : 'partner';
+    }
   }
   if (self.wpm > partner.wpm) return 'self';
   if (partner.wpm > self.wpm) return 'partner';

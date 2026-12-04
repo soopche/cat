@@ -1,8 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { BookOpen, AlertTriangle } from 'lucide-react';
 import { CatAction, CatLevel } from '../../types';
 import { ReadingLanguage } from '../../data/readingData';
-import { isSpeechRecognitionSupported } from '../../utils/readingEngine';
+import { isSpeechRecognitionSupported, cancelReadingSpeech } from '../../utils/readingEngine';
+import {
+  CoopPlayerState,
+  CoopGameConfig,
+  RoomParticipantRole,
+} from '../../utils/mqttCoopRoom';
 import { CatAvatar } from '../CatAvatar';
 import { WordReadingGame } from './WordReadingGame';
 import { KaraokeReadingGame } from './KaraokeReadingGame';
@@ -34,6 +39,15 @@ export interface ReadingHubModeProps {
   onReadingTextCompleted?: () => void;
   isRewardMode?: boolean;
   isStudyRoomActive?: boolean;
+  // Co-op props
+  isCoopRoomActive?: boolean;
+  isCoopHost?: boolean;
+  coopPartner?: CoopPlayerState | null;
+  coopSharedConfig?: CoopGameConfig | null;
+  coopRoundTrigger?: number;
+  onPublishCoopConfig?: (config: Partial<CoopGameConfig>, startRound?: boolean) => void;
+  onUpdateCoopSelfProgress?: (patch: Partial<CoopPlayerState>) => void;
+  roomRole?: RoomParticipantRole;
 }
 
 const READING_SUBMODES: Array<{
@@ -60,11 +74,21 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   onWordCompleted,
   onReadingTextCompleted,
   isStudyRoomActive = false,
+  isCoopRoomActive = false,
+  isCoopHost = false,
+  coopPartner = null,
+  coopSharedConfig = null,
+  coopRoundTrigger = 0,
+  onPublishCoopConfig,
+  onUpdateCoopSelfProgress,
+  roomRole = 'player',
 }) => {
   const [lang, setLang] = useState<ReadingLanguage>('ru');
   const [subMode, setSubMode] = useState<ReadingSubModeId>('words');
   const [catAction, setCatAction] = useState<CatAction>('idle');
   const [micMode, setMicMode] = useState<ReadingMicMode>(() => loadInitialReadingMicMode());
+
+  const lastSyncedHubConfigIdRef = useRef<string>('');
 
   const handleSelectMicMode = (nextMode: ReadingMicMode) => {
     setMicMode(nextMode);
@@ -72,6 +96,65 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
       localStorage.setItem(READING_MIC_MODE_KEY, nextMode);
     } catch {
       // ignore storage errors
+    }
+  };
+
+  // When Guest receives coopSharedConfig with mode === 'reading', sync subMode and lang from Host
+  useEffect(() => {
+    if (!isCoopRoomActive || isCoopHost || !coopSharedConfig || coopSharedConfig.mode !== 'reading') {
+      return;
+    }
+    if (coopSharedConfig.configId && coopSharedConfig.configId !== lastSyncedHubConfigIdRef.current) {
+      lastSyncedHubConfigIdRef.current = coopSharedConfig.configId;
+      if (
+        coopSharedConfig.readingSubMode &&
+        (coopSharedConfig.readingSubMode === 'words' || coopSharedConfig.readingSubMode === 'karaoke')
+      ) {
+        setSubMode(coopSharedConfig.readingSubMode);
+      }
+      if (
+        coopSharedConfig.readingLang &&
+        (coopSharedConfig.readingLang === 'ru' || coopSharedConfig.readingLang === 'en')
+      ) {
+        setLang(coopSharedConfig.readingLang);
+      }
+    }
+  }, [isCoopRoomActive, isCoopHost, coopSharedConfig]);
+
+  // Cancel any active speech synthesis when leaving ReadingHubMode
+  useEffect(() => {
+    return () => {
+      cancelReadingSpeech();
+    };
+  }, []);
+
+  const handleSelectSubMode = (nextSubMode: ReadingSubModeId) => {
+    cancelReadingSpeech();
+    setSubMode(nextSubMode);
+    if (isCoopRoomActive && isCoopHost) {
+      onPublishCoopConfig?.(
+        {
+          mode: 'reading',
+          readingSubMode: nextSubMode,
+          readingLang: lang,
+        },
+        false
+      );
+    }
+  };
+
+  const handleSelectLang = (nextLang: ReadingLanguage) => {
+    cancelReadingSpeech();
+    setLang(nextLang);
+    if (isCoopRoomActive && isCoopHost) {
+      onPublishCoopConfig?.(
+        {
+          mode: 'reading',
+          readingSubMode: subMode,
+          readingLang: nextLang,
+        },
+        false
+      );
     }
   };
 
@@ -122,7 +205,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
               key={tab.id}
               type="button"
               data-testid={`reading-submode-${tab.id}`}
-              onClick={() => setSubMode(tab.id)}
+              onClick={() => handleSelectSubMode(tab.id)}
               title={tab.description}
               className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
                 subMode === tab.id
@@ -173,7 +256,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           <button
             type="button"
             data-testid="reading-lang-ru"
-            onClick={() => setLang('ru')}
+            onClick={() => handleSelectLang('ru')}
             className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
               lang === 'ru'
                 ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
@@ -185,7 +268,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           <button
             type="button"
             data-testid="reading-lang-en"
-            onClick={() => setLang('en')}
+            onClick={() => handleSelectLang('en')}
             className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
               lang === 'en'
                 ? 'bg-white text-indigo-800 shadow-2xs border border-indigo-200'
@@ -220,6 +303,14 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
           isStudyRoomActive={isStudyRoomActive}
+          isCoopRoomActive={isCoopRoomActive}
+          isCoopHost={isCoopHost}
+          coopPartner={coopPartner}
+          coopSharedConfig={coopSharedConfig}
+          coopRoundTrigger={coopRoundTrigger}
+          onPublishCoopConfig={onPublishCoopConfig}
+          onUpdateCoopSelfProgress={onUpdateCoopSelfProgress}
+          roomRole={roomRole}
           onAddXp={onAddXp}
           onWordCompleted={onWordCompleted}
           onCatActionChange={setCatAction}
@@ -231,6 +322,14 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
           isStudyRoomActive={isStudyRoomActive}
+          isCoopRoomActive={isCoopRoomActive}
+          isCoopHost={isCoopHost}
+          coopPartner={coopPartner}
+          coopSharedConfig={coopSharedConfig}
+          coopRoundTrigger={coopRoundTrigger}
+          onPublishCoopConfig={onPublishCoopConfig}
+          onUpdateCoopSelfProgress={onUpdateCoopSelfProgress}
+          roomRole={roomRole}
           onAddXp={onAddXp}
           onWordCompleted={onWordCompleted}
           onReadingTextCompleted={onReadingTextCompleted}

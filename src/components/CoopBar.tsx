@@ -55,8 +55,30 @@ export const CoopBar: React.FC<CoopBarProps> = ({
 
   if (!isOpen) return null;
 
+  const selfPlayer = players.find((p) => p.playerId === selfId) || null;
   const partner = players.find((p) => p.playerId !== selfId) || null;
   const playersCount = Math.max(1, players.length);
+
+  const getCoopModeLabel = (mode?: string): string => {
+    switch (mode) {
+      case 'speed_text':
+        return '⚡ Скорость текста';
+      case 'word_goal':
+        return '🎯 Марафон слов';
+      case 'letter_sprint':
+        return '🔤 Буквенный спринт';
+      case 'cat_chat':
+        return '💬 Диалог';
+      case 'reading':
+        return '📖 Чтение';
+      case 'classic_pet':
+        return '🐱 Питомец-Котик';
+      default:
+        return '🎮 Соревнование';
+    }
+  };
+
+  const activeModeLabel = getCoopModeLabel(selfPlayer?.mode || partner?.mode);
 
   const formatClock = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -184,6 +206,13 @@ export const CoopBar: React.FC<CoopBarProps> = ({
               )}
             </span>
 
+            <span
+              data-testid="coop-active-mode-label"
+              className="text-[11px] font-black bg-white/20 px-2.5 py-1 rounded-xl"
+            >
+              Режим: {activeModeLabel}
+            </span>
+
             {isHost && (
               <button
                 type="button"
@@ -199,7 +228,7 @@ export const CoopBar: React.FC<CoopBarProps> = ({
             {partner ? (
               <div className="flex items-center gap-2 bg-emerald-500/25 border border-emerald-300/40 px-3 py-1 rounded-xl text-xs font-bold">
                 <span>
-                  🐾 Друг: <b>{partner.name}</b>
+                  🐾 Друг: <b>{partner.name}</b> ({getCoopModeLabel(partner.mode)})
                 </span>
                 <span className="text-emerald-200">|</span>
                 <span>

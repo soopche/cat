@@ -1196,14 +1196,14 @@ export default function App() {
       setIsCoopOpen(true);
     }
 
-    // In regular Co-op ('player'), switch off classic_pet (or global_chat/reading when joining a partner's room) to speed_text.
+    // In regular Co-op ('player'), switch off classic_pet (or global_chat when joining a partner's room) to speed_text.
     // In Study Mode ('teacher' | 'student'), allow ALL modes including classic_pet!
     let activeCoopMode: CoopActiveMode =
-      currentMode === 'global_chat' || currentMode === 'reading' ? 'speed_text' : currentMode;
+      currentMode === 'global_chat' ? 'speed_text' : currentMode;
     if (
       role === 'player' &&
       (currentMode === 'classic_pet' ||
-        ((currentMode === 'global_chat' || currentMode === 'reading') && !asHost))
+        (currentMode === 'global_chat' && !asHost))
     ) {
       activeCoopMode = 'speed_text';
       setCurrentMode('speed_text');
@@ -1519,8 +1519,7 @@ export default function App() {
       if (!roomManagerRef.current || !isCoopHostRef.current) return;
       const fallbackMode: CoopActiveMode =
         (roomRoleRef.current === 'player' && currentMode === 'classic_pet') ||
-        currentMode === 'global_chat' ||
-        currentMode === 'reading'
+        currentMode === 'global_chat'
           ? 'speed_text'
           : currentMode;
       const baseMode: CoopActiveMode =
@@ -1609,9 +1608,6 @@ export default function App() {
       setCurrentMode(nextMode);
       if (nextMode === 'global_chat') {
         setHasGlobalChatBadge(false);
-        return;
-      }
-      if (nextMode === 'reading') {
         return;
       }
       if (roomManagerRef.current && (nextMode !== 'classic_pet' || roomRoleRef.current !== 'player')) {
@@ -2407,6 +2403,14 @@ export default function App() {
                 onReadingTextCompleted={handleReadingTextCompleted}
                 isRewardMode={isRewardMode}
                 isStudyRoomActive={isStudyRoomActive}
+                isCoopRoomActive={isCoopRoomActive}
+                isCoopHost={isCoopHost}
+                coopPartner={coopPartner}
+                coopSharedConfig={coopSharedConfig}
+                coopRoundTrigger={coopRoundTrigger}
+                onPublishCoopConfig={handlePublishCoopConfig}
+                onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+                roomRole={roomRole}
               />
             </React.Suspense>
           )}

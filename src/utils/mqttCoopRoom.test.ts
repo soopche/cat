@@ -128,6 +128,32 @@ test('determineCoopWinner accurately determines winner across speed_text, word_g
   const s1: CoopPlayerState = { ...p1, mode: 'letter_sprint', wordsCompleted: 22, lettersMastered: 4 };
   const s2: CoopPlayerState = { ...p2, mode: 'letter_sprint', isFinished: true, wordsCompleted: 25, lettersMastered: 5 };
   assert.equal(determineCoopWinner(s1, s2), 'partner');
+
+  // Reading mode compares finish time / elapsedSeconds and accuracy
+  const r1: CoopPlayerState = {
+    ...p1,
+    mode: 'reading',
+    readingSubMode: 'words',
+    readingLang: 'ru',
+    readingWordsRead: 10,
+    readingWordsTotal: 10,
+    elapsedSeconds: 32,
+    accuracy: 96,
+    finishedAt: 2000,
+  };
+  const r2: CoopPlayerState = {
+    ...p2,
+    mode: 'reading',
+    readingSubMode: 'words',
+    readingLang: 'ru',
+    isFinished: true,
+    readingWordsRead: 10,
+    readingWordsTotal: 10,
+    elapsedSeconds: 38,
+    accuracy: 92,
+    finishedAt: 2800,
+  };
+  assert.equal(determineCoopWinner(r1, r2), 'self');
 });
 
 import {

@@ -13,6 +13,7 @@ import {
   Upload,
   Trash2,
   Edit3,
+  Rocket,
 } from 'lucide-react';
 import {
   READING_TEXTS,
@@ -34,7 +35,15 @@ import {
   playSuccessFanfare,
   launchConfetti,
 } from '../../utils/soundAndEffects';
+import {
+  CoopPlayerState,
+  CoopGameConfig,
+  RoomParticipantRole,
+} from '../../utils/mqttCoopRoom';
 import { CatAction } from '../../types';
+import { ReadingCoopRaceBanner } from './ReadingCoopRaceBanner';
+
+const MAX_COOP_CUSTOM_TEXT_LENGTH = 4000;
 
 interface KaraokeReadingGameProps {
   lang: ReadingLanguage;
@@ -42,6 +51,15 @@ interface KaraokeReadingGameProps {
   soundEnabled: boolean;
   speechSupported: boolean;
   isStudyRoomActive?: boolean;
+  // Co-op props
+  isCoopRoomActive?: boolean;
+  isCoopHost?: boolean;
+  coopPartner?: CoopPlayerState | null;
+  coopSharedConfig?: CoopGameConfig | null;
+  coopRoundTrigger?: number;
+  onPublishCoopConfig?: (config: Partial<CoopGameConfig>, startRound?: boolean) => void;
+  onUpdateCoopSelfProgress?: (patch: Partial<CoopPlayerState>) => void;
+  roomRole?: RoomParticipantRole;
   onAddXp: (amount: number) => void;
   onWordCompleted: (
     wordsCount?: number,
@@ -98,6 +116,14 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   micMode = 'click',
   soundEnabled,
   speechSupported,
+  isCoopRoomActive = false,
+  isCoopHost = false,
+  coopPartner = null,
+  coopSharedConfig = null,
+  coopRoundTrigger = 0,
+  onPublishCoopConfig,
+  onUpdateCoopSelfProgress,
+  roomRole = 'player',
   onAddXp,
   onWordCompleted,
   onReadingTextCompleted,
@@ -115,7 +141,10 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   const [customTitleDraft, setCustomTitleDraft] = useState<string>('');
   const [customTextDraft, setCustomTextDraft] = useState<string>('');
   const [customTextError, setCustomTextError] = useState<string | null>(null);
+  const [customTextWarning, setCustomTextWarning] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isCoopPlayerRace = isCoopRoomActive && roomRole === 'player';
 
   const currentStory: ReadingStoryItem = useMemo(() => {
     if (selectedStoryId === 'custom' && customStory && customStory.text) {
@@ -145,6 +174,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   const [heardWordsPreview, setHeardWordsPreview] = useState<string[]>([]);
   const [micError, setMicError] = useState<string | null>(null);
   const [isFinished, setIsFinished] = useState<boolean>(false);
+  const [finishedAtTime, setFinishedAtTime] = useState<number | undefined>(undefined);
+  const [raceStartTime, setRaceStartTime] = useState<number | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
   const currentIndexRef = useRef<number>(currentIndex);
   currentIndexRef.current = currentIndex;
@@ -163,10 +195,75 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   const isPttHoldingRef = useRef<boolean>(false);
   const isFinishedRef = useRef<boolean>(isFinished);
   isFinishedRef.current = isFinished;
+  const raceStartTimeRef = useRef<number | null>(raceStartTime);
+  raceStartTimeRef.current = raceStartTime;
+  const elapsedSecondsRef = useRef<number>(elapsedSeconds);
+  elapsedSecondsRef.current = elapsedSeconds;
+  const wordStatusesRef = useRef<Record<number, 'matched' | 'skipped'>>(wordStatuses);
+  wordStatusesRef.current = wordStatuses;
+  const currentStoryRef = useRef<ReadingStoryItem>(currentStory);
+  currentStoryRef.current = currentStory;
   const recognitionRef = useRef<SpeechRecognitionController | null>(null);
   const keepListeningRef = useRef<boolean>(false);
   const rewardedWordIndicesRef = useRef<Set<number>>(new Set());
   const storyFinishedRewardGivenRef = useRef<boolean>(false);
+  const appliedConfigIdRef = useRef<string>('');
+  const appliedRoundIdRef = useRef<string>('');
+  const prevRoundTriggerRef = useRef<number>(coopRoundTrigger);
+
+  const totalWords = tokens.length;
+  const completedCount = Math.min(currentIndex, totalWords);
+  const progressPercent = totalWords > 0 ? Math.round((completedCount / totalWords) * 100) : 0;
+
+  const matchedCount = useMemo(() => {
+    return Object.values(wordStatuses).filter((s) => s === 'matched').length;
+  }, [wordStatuses]);
+
+  const skippedCount = useMemo(() => {
+    return Object.values(wordStatuses).filter((s) => s === 'skipped').length;
+  }, [wordStatuses]);
+
+  const accuracyPercent = useMemo(() => {
+    if (completedCount === 0) return 100;
+    return Math.round((matchedCount / completedCount) * 100);
+  }, [matchedCount, completedCount]);
+
+  const publishSelfKaraokeState = useCallback(
+    (patch?: Partial<CoopPlayerState>) => {
+      if (!isCoopRoomActive) return;
+      const tot = tokensRef.current.length;
+      const done = Math.min(currentIndexRef.current, tot);
+      const pct = isFinishedRef.current
+        ? 100
+        : tot > 0
+        ? Math.round((done / tot) * 100)
+        : 0;
+      const statuses = Object.values(wordStatusesRef.current);
+      const matched = statuses.filter((s) => s === 'matched').length;
+      const skipped = statuses.filter((s) => s === 'skipped').length;
+      const acc = done > 0 ? Math.round((matched / done) * 100) : 100;
+      const expectedToken = tokensRef.current[currentIndexRef.current];
+
+      onUpdateCoopSelfProgress?.({
+        mode: 'reading',
+        progressPercent: pct,
+        wordsCompleted: done,
+        accuracy: acc,
+        elapsedSeconds: elapsedSecondsRef.current,
+        isFinished: isFinishedRef.current,
+        readingSubMode: 'karaoke',
+        readingLang: langRef.current,
+        readingTitle: currentStoryRef.current?.title || 'Караоке-чтение',
+        readingExpectedWord: expectedToken?.clean || '',
+        readingWordsRead: done,
+        readingWordsTotal: tot,
+        readingErrorsCount: skipped,
+        readingIsMicListening: isListeningRef.current,
+        ...patch,
+      });
+    },
+    [isCoopRoomActive, onUpdateCoopSelfProgress]
+  );
 
   const stopKaraokeMic = useCallback(() => {
     keepListeningRef.current = false;
@@ -202,20 +299,105 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     stopKaraokeMic();
   }, [micMode, stopKaraokeMic]);
 
-  const resetStoryProgress = useCallback(() => {
-    stopKaraokeMic();
-    cancelReadingSpeech();
-    setCurrentIndex(0);
-    currentIndexRef.current = 0;
-    setWordStatuses({});
-    setHeardWordsPreview([]);
-    setMicError(null);
-    setIsFinished(false);
-    isFinishedRef.current = false;
-    rewardedWordIndicesRef.current.clear();
-    storyFinishedRewardGivenRef.current = false;
-    onCatActionChange('idle');
-  }, [stopKaraokeMic, onCatActionChange]);
+  // Live Race Timer in Co-op Karaoke
+  useEffect(() => {
+    if (!isCoopRoomActive || !raceStartTime || isFinished) return;
+    const interval = setInterval(() => {
+      const sec = Math.max(1, Math.floor((Date.now() - raceStartTime) / 1000));
+      setElapsedSeconds(sec);
+      elapsedSecondsRef.current = sec;
+      publishSelfKaraokeState({ elapsedSeconds: sec });
+    }, 500);
+    return () => clearInterval(interval);
+  }, [isCoopRoomActive, raceStartTime, isFinished, publishSelfKaraokeState]);
+
+  const resetStoryProgress = useCallback(
+    (startClockNow: boolean = false) => {
+      stopKaraokeMic();
+      cancelReadingSpeech();
+      setCurrentIndex(0);
+      currentIndexRef.current = 0;
+      setWordStatuses({});
+      wordStatusesRef.current = {};
+      setHeardWordsPreview([]);
+      setMicError(null);
+      setIsFinished(false);
+      isFinishedRef.current = false;
+      setFinishedAtTime(undefined);
+      setElapsedSeconds(0);
+      elapsedSecondsRef.current = 0;
+      const now = startClockNow ? Date.now() : null;
+      setRaceStartTime(now);
+      raceStartTimeRef.current = now;
+      rewardedWordIndicesRef.current.clear();
+      storyFinishedRewardGivenRef.current = false;
+      onCatActionChange('idle');
+
+      if (isCoopRoomActive) {
+        const firstToken = tokensRef.current[0];
+        onUpdateCoopSelfProgress?.({
+          mode: 'reading',
+          progressPercent: 0,
+          wordsCompleted: 0,
+          accuracy: 100,
+          elapsedSeconds: 0,
+          isFinished: false,
+          finishedAt: undefined,
+          readingSubMode: 'karaoke',
+          readingLang: langRef.current,
+          readingTitle: currentStoryRef.current?.title || 'Караоке-чтение',
+          readingExpectedWord: firstToken?.clean || '',
+          readingHeardText: '',
+          readingWordsRead: 0,
+          readingWordsTotal: tokensRef.current.length,
+          readingErrorsCount: 0,
+          readingIsMicListening: false,
+        });
+      }
+    },
+    [stopKaraokeMic, onCatActionChange, isCoopRoomActive, onUpdateCoopSelfProgress]
+  );
+
+  const publishHostKaraokeConfig = useCallback(
+    (
+      storyId: string,
+      customObj: StoredCustomStory | null,
+      startRound: boolean
+    ) => {
+      if (!isCoopRoomActive || !isCoopHost) return;
+      const roundId = startRound
+        ? `kround_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        : undefined;
+      if (roundId) {
+        appliedRoundIdRef.current = roundId;
+      }
+      onPublishCoopConfig?.(
+        {
+          mode: 'reading',
+          readingSubMode: 'karaoke',
+          readingLang: langRef.current,
+          readingTextId: storyId,
+          readingCustomTitle:
+            storyId === 'custom' && customObj ? customObj.title.slice(0, 80) : undefined,
+          readingCustomText:
+            storyId === 'custom' && customObj
+              ? customObj.text.slice(0, MAX_COOP_CUSTOM_TEXT_LENGTH)
+              : undefined,
+          readingRoundId: roundId,
+        },
+        startRound
+      );
+    },
+    [isCoopRoomActive, isCoopHost, onPublishCoopConfig]
+  );
+
+  const handleHostStartKaraokeRace = useCallback(() => {
+    resetStoryProgress(true);
+    publishHostKaraokeConfig(selectedStoryId, customStory, true);
+    if (soundEnabledRef.current) {
+      playCorrectBeep();
+    }
+  }, [resetStoryProgress, publishHostKaraokeConfig, selectedStoryId, customStory]);
 
   // Reload custom story and reset when language changes
   useEffect(() => {
@@ -225,24 +407,103 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     setCustomTextDraft(saved?.text || '');
     setIsCustomEditorOpen(false);
     setCustomTextError(null);
-    setSelectedStoryId(READING_TEXTS[lang][0]?.id || '');
+    setCustomTextWarning(null);
+    const defaultId = READING_TEXTS[lang][0]?.id || '';
+    setSelectedStoryId(defaultId);
+    if (isCoopRoomActive && isCoopHost) {
+      publishHostKaraokeConfig(defaultId, saved, false);
+    }
   }, [lang]);
 
+  // Publish initial Host config on mount when in an active Co-op room
   useEffect(() => {
-    resetStoryProgress();
+    if (isCoopRoomActive && isCoopHost) {
+      publishHostKaraokeConfig(selectedStoryId, customStory, false);
+    }
+  }, [isCoopRoomActive, isCoopHost]);
+
+  // Sync Guest when Host selects a story, uploads custom text, or starts a Karaoke race
+  useEffect(() => {
+    if (
+      !isCoopRoomActive ||
+      isCoopHost ||
+      !coopSharedConfig ||
+      coopSharedConfig.mode !== 'reading' ||
+      coopSharedConfig.readingSubMode !== 'karaoke'
+    ) {
+      return;
+    }
+
+    if (coopSharedConfig.configId && coopSharedConfig.configId !== appliedConfigIdRef.current) {
+      appliedConfigIdRef.current = coopSharedConfig.configId;
+
+      if (coopSharedConfig.readingTextId === 'custom' && coopSharedConfig.readingCustomText) {
+        const sanitized = sanitizeCustomReadingText(
+          coopSharedConfig.readingCustomText.slice(0, MAX_COOP_CUSTOM_TEXT_LENGTH)
+        );
+        if (sanitized) {
+          const syncedCustom: StoredCustomStory = {
+            title: (coopSharedConfig.readingCustomTitle || '').trim() || 'Текст хоста',
+            text: sanitized,
+          };
+          setCustomStory(syncedCustom);
+          setSelectedStoryId('custom');
+        }
+      } else if (coopSharedConfig.readingTextId) {
+        setSelectedStoryId(coopSharedConfig.readingTextId);
+      }
+
+      if (
+        coopSharedConfig.readingRoundId &&
+        coopSharedConfig.readingRoundId !== appliedRoundIdRef.current
+      ) {
+        appliedRoundIdRef.current = coopSharedConfig.readingRoundId;
+        resetStoryProgress(true);
+        if (soundEnabledRef.current) {
+          playCorrectBeep();
+        }
+      } else {
+        resetStoryProgress(false);
+      }
+    }
+  }, [isCoopRoomActive, isCoopHost, coopSharedConfig, resetStoryProgress]);
+
+  // React to CoopBar "Начать игру" button trigger
+  useEffect(() => {
+    if (
+      coopRoundTrigger > 0 &&
+      coopRoundTrigger !== prevRoundTriggerRef.current &&
+      isCoopRoomActive
+    ) {
+      prevRoundTriggerRef.current = coopRoundTrigger;
+      if (isCoopHost) {
+        handleHostStartKaraokeRace();
+      }
+    }
+  }, [coopRoundTrigger, isCoopRoomActive, isCoopHost, handleHostStartKaraokeRace]);
+
+  useEffect(() => {
+    resetStoryProgress(Boolean(raceStartTimeRef.current));
     return () => {
       stopKaraokeMic();
       cancelReadingSpeech();
     };
-  }, [selectedStoryId, customStory?.text, lang, resetStoryProgress, stopKaraokeMic]);
+  }, [selectedStoryId, customStory?.text, lang]);
 
   const completeStoryIfDone = useCallback(
-    (nextIdx: number) => {
+    (nextIdx: number, nextStatuses?: Record<number, 'matched' | 'skipped'>) => {
       const total = expectedWordsRef.current.length;
       if (total > 0 && nextIdx >= total) {
+        const finishNow = Date.now();
+        const duration = raceStartTimeRef.current
+          ? Math.max(1, Math.round((finishNow - raceStartTimeRef.current) / 1000))
+          : Math.max(1, elapsedSecondsRef.current || 1);
         stopKaraokeMic();
+        setElapsedSeconds(duration);
+        elapsedSecondsRef.current = duration;
         setIsFinished(true);
         isFinishedRef.current = true;
+        setFinishedAtTime(finishNow);
         onCatActionChange('dance');
         launchConfetti();
         if (soundEnabledRef.current) {
@@ -253,9 +514,32 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           onAddXp(25);
           onReadingTextCompleted?.();
         }
+
+        const statusesObj = nextStatuses || wordStatusesRef.current;
+        const matched = Object.values(statusesObj).filter((s) => s === 'matched').length;
+        const skipped = Object.values(statusesObj).filter((s) => s === 'skipped').length;
+        const finalAcc = total > 0 ? Math.round((matched / total) * 100) : 100;
+
+        onUpdateCoopSelfProgress?.({
+          mode: 'reading',
+          progressPercent: 100,
+          wordsCompleted: total,
+          accuracy: finalAcc,
+          elapsedSeconds: duration,
+          isFinished: true,
+          finishedAt: finishNow,
+          readingSubMode: 'karaoke',
+          readingLang: langRef.current,
+          readingTitle: currentStoryRef.current?.title || 'Караоке-чтение',
+          readingExpectedWord: '',
+          readingWordsRead: total,
+          readingWordsTotal: total,
+          readingErrorsCount: skipped,
+          readingIsMicListening: false,
+        });
       }
     },
-    [stopKaraokeMic, onCatActionChange, onAddXp, onReadingTextCompleted]
+    [stopKaraokeMic, onCatActionChange, onAddXp, onReadingTextCompleted, onUpdateCoopSelfProgress]
   );
 
   const rewardMatchedWord = useCallback(
@@ -283,6 +567,12 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     (unconsumedTokens: string[]): number | 'all' => {
       if (!unconsumedTokens || unconsumedTokens.length === 0) return 0;
 
+      if (!raceStartTimeRef.current && !isFinishedRef.current) {
+        const now = Date.now();
+        setRaceStartTime(now);
+        raceStartTimeRef.current = now;
+      }
+
       const match = matchKaraokeProgress(
         expectedWordsRef.current,
         currentIndexRef.current,
@@ -298,13 +588,12 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         currentIndexRef.current = match.nextIndex;
         setCurrentIndex(match.nextIndex);
 
-        setWordStatuses((prev) => {
-          const updated = { ...prev };
-          for (const step of match.steps) {
-            updated[step.index] = step.status;
-          }
-          return updated;
-        });
+        const nextStatuses = { ...wordStatusesRef.current };
+        for (const step of match.steps) {
+          nextStatuses[step.index] = step.status;
+        }
+        wordStatusesRef.current = nextStatuses;
+        setWordStatuses(nextStatuses);
 
         for (const step of match.steps) {
           if (step.status === 'matched') {
@@ -316,7 +605,13 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           playCorrectBeep();
         }
         onCatActionChange('love');
-        completeStoryIfDone(match.nextIndex);
+        completeStoryIfDone(match.nextIndex, nextStatuses);
+
+        if (match.nextIndex < expectedWordsRef.current.length) {
+          publishSelfKaraokeState({
+            readingHeardText: match.lastHeardWords.join(' '),
+          });
+        }
 
         // Consume all tokens up to the matched position (and flush any old noise before it)
         return match.consumedTokenCount > 0 ? match.consumedTokenCount : 'all';
@@ -324,7 +619,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
 
       return 0;
     },
-    [rewardMatchedWord, onCatActionChange, completeStoryIfDone]
+    [rewardMatchedWord, onCatActionChange, completeStoryIfDone, publishSelfKaraokeState]
   );
 
   const startKaraokeMic = useCallback(() => {
@@ -336,7 +631,11 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     }
 
     if (currentIndexRef.current >= expectedWordsRef.current.length) {
-      resetStoryProgress();
+      resetStoryProgress(true);
+    } else if (!raceStartTimeRef.current) {
+      const now = Date.now();
+      setRaceStartTime(now);
+      raceStartTimeRef.current = now;
     }
 
     stopKaraokeMic();
@@ -352,6 +651,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         onStart: () => {
           setIsListening(true);
           isListeningRef.current = true;
+          publishSelfKaraokeState({ readingIsMicListening: true });
         },
         onKaraokeTokens: (unconsumedTokens) => {
           return handleUnconsumedKaraokeTokens(unconsumedTokens);
@@ -367,6 +667,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           isListeningRef.current = false;
           setMicError(friendlyMessage);
           onCatActionChange('idle');
+          publishSelfKaraokeState({ readingIsMicListening: false });
         },
         onEnd: () => {
           if (
@@ -388,6 +689,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           setIsPttHolding(false);
           setIsListening(false);
           isListeningRef.current = false;
+          publishSelfKaraokeState({ readingIsMicListening: false });
         },
       });
 
@@ -402,16 +704,18 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     stopKaraokeMic,
     onCatActionChange,
     handleUnconsumedKaraokeTokens,
+    publishSelfKaraokeState,
   ]);
 
   const handleToggleMic = useCallback(() => {
     if (isListeningRef.current) {
       stopKaraokeMic();
       onCatActionChange('idle');
+      publishSelfKaraokeState({ readingIsMicListening: false });
     } else {
       startKaraokeMic();
     }
-  }, [stopKaraokeMic, onCatActionChange, startKaraokeMic]);
+  }, [stopKaraokeMic, onCatActionChange, startKaraokeMic, publishSelfKaraokeState]);
 
   const handlePttStart = useCallback(() => {
     if (isFinishedRef.current || isPttHoldingRef.current || isListeningRef.current) return;
@@ -431,27 +735,16 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     if (isListeningRef.current) {
       stopKaraokeMic();
       onCatActionChange('idle');
+      publishSelfKaraokeState({ readingIsMicListening: false });
     }
     speakReadingText(activeToken.clean, langRef.current);
-  }, [stopKaraokeMic, onCatActionChange]);
-
-  const totalWords = tokens.length;
-  const completedCount = Math.min(currentIndex, totalWords);
-  const progressPercent = totalWords > 0 ? Math.round((completedCount / totalWords) * 100) : 0;
-
-  const matchedCount = useMemo(() => {
-    return Object.values(wordStatuses).filter((s) => s === 'matched').length;
-  }, [wordStatuses]);
-
-  const accuracyPercent = useMemo(() => {
-    if (completedCount === 0) return 100;
-    return Math.round((matchedCount / completedCount) * 100);
-  }, [matchedCount, completedCount]);
+  }, [stopKaraokeMic, onCatActionChange, publishSelfKaraokeState]);
 
   const handleSpeakCatFeedback = useCallback(() => {
     if (isListeningRef.current) {
       stopKaraokeMic();
       onCatActionChange('idle');
+      publishSelfKaraokeState({ readingIsMicListening: false });
     }
     if (isFinishedRef.current) {
       speakReadingText(
@@ -467,7 +760,15 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         'ru'
       );
     }
-  }, [stopKaraokeMic, onCatActionChange, matchedCount, totalWords, accuracyPercent, completedCount]);
+  }, [
+    stopKaraokeMic,
+    onCatActionChange,
+    publishSelfKaraokeState,
+    matchedCount,
+    totalWords,
+    accuracyPercent,
+    completedCount,
+  ]);
 
   // Global Hotkeys (without Alt):
   // 1 — Speak current word, 2 — Speak cat feedback, 3 — Mic (click or walkie-talkie PTT), 4 — Restart story
@@ -513,7 +814,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
       } else if (isKey4) {
         if (e.repeat) return;
         e.preventDefault();
-        resetStoryProgress();
+        resetStoryProgress(false);
       }
     };
 
@@ -552,23 +853,46 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
 
   const handleSkipCurrentWord = () => {
     if (currentIndex >= tokens.length) return;
+    if (!raceStartTimeRef.current) {
+      const now = Date.now();
+      setRaceStartTime(now);
+      raceStartTimeRef.current = now;
+    }
     recognitionRef.current?.consumeCurrentTranscriptTail();
     const idx = currentIndex;
     const nextIdx = idx + 1;
-    setWordStatuses((prev) => ({ ...prev, [idx]: 'skipped' }));
+    const nextStatuses: Record<number, 'matched' | 'skipped'> = {
+      ...wordStatusesRef.current,
+      [idx]: 'skipped',
+    };
+    wordStatusesRef.current = nextStatuses;
+    setWordStatuses(nextStatuses);
     currentIndexRef.current = nextIdx;
     setCurrentIndex(nextIdx);
-    completeStoryIfDone(nextIdx);
+    completeStoryIfDone(nextIdx, nextStatuses);
+    if (nextIdx < tokens.length) {
+      publishSelfKaraokeState();
+    }
   };
 
   const handleParentConfirmStep = () => {
     if (currentIndex >= tokens.length) return;
+    if (!raceStartTimeRef.current) {
+      const now = Date.now();
+      setRaceStartTime(now);
+      raceStartTimeRef.current = now;
+    }
     recognitionRef.current?.consumeCurrentTranscriptTail();
     const idx = currentIndex;
     const tokenObj = tokens[idx];
     const nextIdx = idx + 1;
 
-    setWordStatuses((prev) => ({ ...prev, [idx]: 'matched' }));
+    const nextStatuses: Record<number, 'matched' | 'skipped'> = {
+      ...wordStatusesRef.current,
+      [idx]: 'matched',
+    };
+    wordStatusesRef.current = nextStatuses;
+    setWordStatuses(nextStatuses);
     setHeardWordsPreview((prev) => [...prev.slice(-4), tokenObj.clean]);
     rewardMatchedWord(idx);
     if (soundEnabled) {
@@ -577,14 +901,28 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     currentIndexRef.current = nextIdx;
     setCurrentIndex(nextIdx);
     onCatActionChange('love');
-    completeStoryIfDone(nextIdx);
+    completeStoryIfDone(nextIdx, nextStatuses);
+    if (nextIdx < tokens.length) {
+      publishSelfKaraokeState({ readingHeardText: tokenObj.clean });
+    }
+  };
+
+  const handleSelectStory = (storyId: string) => {
+    if (isCoopPlayerRace && !isCoopHost) return;
+    setSelectedStoryId(storyId);
+    setIsCustomEditorOpen(false);
+    if (isCoopRoomActive && isCoopHost) {
+      publishHostKaraokeConfig(storyId, customStory, false);
+    }
   };
 
   // --- Custom Text Editor Handlers ---
   const handleOpenCustomTextPanel = () => {
+    if (isCoopPlayerRace && !isCoopHost) return;
     stopKaraokeMic();
     cancelReadingSpeech();
     setCustomTextError(null);
+    setCustomTextWarning(null);
     if (!customTextDraft && customStory) {
       setCustomTitleDraft(customStory.title);
       setCustomTextDraft(customStory.text);
@@ -598,8 +936,16 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     const reader = new FileReader();
     reader.onload = (event) => {
       const content = String(event.target?.result || '');
-      const sanitized = sanitizeCustomReadingText(content);
+      let sanitized = sanitizeCustomReadingText(content);
       if (sanitized) {
+        if (sanitized.length > MAX_COOP_CUSTOM_TEXT_LENGTH) {
+          sanitized = sanitized.slice(0, MAX_COOP_CUSTOM_TEXT_LENGTH);
+          setCustomTextWarning(
+            `Текст был автоматически сокращён до ${MAX_COOP_CUSTOM_TEXT_LENGTH} символов для быстрой синхронизации в кооперативе.`
+          );
+        } else {
+          setCustomTextWarning(null);
+        }
         const cleanFileName = file.name.replace(/\.txt$/i, '').trim();
         const nextTitle =
           cleanFileName || (lang === 'en' ? 'My Uploaded Text' : 'Загруженный текст');
@@ -616,7 +962,15 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
 
   const handleApplyCustomText = (e: React.FormEvent) => {
     e.preventDefault();
-    const sanitized = sanitizeCustomReadingText(customTextDraft);
+    let sanitized = sanitizeCustomReadingText(customTextDraft);
+    if (sanitized.length > MAX_COOP_CUSTOM_TEXT_LENGTH) {
+      sanitized = sanitized.slice(0, MAX_COOP_CUSTOM_TEXT_LENGTH);
+      setCustomTextWarning(
+        `Текст был сокращён до ${MAX_COOP_CUSTOM_TEXT_LENGTH} символов для стабильной синхронизации в кооперативе.`
+      );
+    } else {
+      setCustomTextWarning(null);
+    }
     const parsedTokens = tokenizeStoryWords(sanitized);
     if (!sanitized || parsedTokens.length === 0) {
       setCustomTextError('Пожалуйста, введите или загрузите текст хотя бы из одного слова.');
@@ -632,16 +986,25 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     setSelectedStoryId('custom');
     setIsCustomEditorOpen(false);
     setCustomTextError(null);
+
+    if (isCoopRoomActive && isCoopHost) {
+      publishHostKaraokeConfig('custom', nextStory, false);
+    }
   };
 
   const handleClearCustomText = () => {
     setCustomTitleDraft('');
     setCustomTextDraft('');
     setCustomTextError(null);
+    setCustomTextWarning(null);
     setCustomStory(null);
     saveStoredCustomStory(lang, null);
+    const fallbackId = stories[0]?.id || '';
     if (selectedStoryId === 'custom') {
-      setSelectedStoryId(stories[0]?.id || '');
+      setSelectedStoryId(fallbackId);
+      if (isCoopRoomActive && isCoopHost) {
+        publishHostKaraokeConfig(fallbackId, null, false);
+      }
     }
   };
 
@@ -655,11 +1018,32 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         className="hidden"
       />
 
-      {/* Story Selector Bar + Custom Text Trigger */}
+      {/* Live Two-Player Co-op Race Banner */}
+      <ReadingCoopRaceBanner
+        isCoopRoomActive={isCoopRoomActive}
+        roomRole={roomRole}
+        isCoopHost={isCoopHost}
+        coopPartner={coopPartner}
+        subModeLabel={`🎤 Караоке (${currentStory?.title || 'Текст'})`}
+        selfProgressPercent={progressPercent}
+        selfWordsRead={completedCount}
+        selfWordsTotal={totalWords}
+        selfAccuracy={accuracyPercent}
+        selfElapsedSeconds={elapsedSeconds}
+        selfIsFinished={isFinished}
+        selfFinishedAt={finishedAtTime}
+        selfExpectedWord={tokens[currentIndex]?.clean}
+        selfIsListening={isListening}
+        onStartNewRound={handleHostStartKaraokeRace}
+      />
+
+      {/* Story Selector Bar + Custom Text Trigger + Co-op Start Race Button */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3 sm:p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-xs sm:text-sm font-black text-slate-700">
-            📖 Выбери добрую историю или загрузи свой текст:
+            {isCoopPlayerRace && !isCoopHost
+              ? '📖 История синхронизирована с Хостом комнаты:'
+              : '📖 Выбери добрую историю или загрузи свой текст:'}
           </span>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -684,19 +1068,33 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              data-testid="karaoke-custom-text-btn"
-              onClick={handleOpenCustomTextPanel}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer whitespace-nowrap ${
-                selectedStoryId === 'custom' || isCustomEditorOpen
-                  ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
-                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
-              }`}
-            >
-              <FileText className="w-4 h-4 text-amber-700" />
-              <span>📝 Свой текст</span>
-            </button>
+            {(!isCoopPlayerRace || isCoopHost) && (
+              <button
+                type="button"
+                data-testid="karaoke-custom-text-btn"
+                onClick={handleOpenCustomTextPanel}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer whitespace-nowrap ${
+                  selectedStoryId === 'custom' || isCustomEditorOpen
+                    ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
+                    : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                }`}
+              >
+                <FileText className="w-4 h-4 text-amber-700" />
+                <span>📝 Свой текст</span>
+              </button>
+            )}
+
+            {isCoopPlayerRace && isCoopHost && (
+              <button
+                type="button"
+                data-testid="karaoke-start-race-btn"
+                onClick={handleHostStartKaraokeRace}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm shadow-2xs transition active:scale-95 cursor-pointer"
+              >
+                <Rocket className="w-4 h-4" />
+                <span>🚀 Старт гонки чтения</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -709,11 +1107,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 key={story.id}
                 type="button"
                 data-testid={`karaoke-story-${story.id}`}
-                onClick={() => {
-                  setSelectedStoryId(story.id);
-                  setIsCustomEditorOpen(false);
-                }}
-                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer ${
+                disabled={isCoopPlayerRace && !isCoopHost}
+                onClick={() => handleSelectStory(story.id)}
+                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer disabled:opacity-60 ${
                   isSelected
                     ? 'bg-teal-50 text-teal-900 border-teal-400 shadow-2xs'
                     : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
@@ -734,11 +1130,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
             <button
               type="button"
               data-testid="karaoke-story-custom"
-              onClick={() => {
-                setSelectedStoryId('custom');
-                setIsCustomEditorOpen(false);
-              }}
-              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer ${
+              disabled={isCoopPlayerRace && !isCoopHost}
+              onClick={() => handleSelectStory('custom')}
+              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer disabled:opacity-60 ${
                 selectedStoryId === 'custom'
                   ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
                   : 'bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 border-amber-200'
@@ -753,8 +1147,17 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           )}
         </div>
 
+        {customTextWarning && (
+          <div
+            data-testid="karaoke-custom-warning"
+            className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2"
+          >
+            ⚠️ {customTextWarning}
+          </div>
+        )}
+
         {/* Collapsible Custom Text Editor Panel */}
-        {isCustomEditorOpen && (
+        {isCustomEditorOpen && (!isCoopPlayerRace || isCoopHost) && (
           <form
             data-testid="karaoke-custom-editor-panel"
             onSubmit={handleApplyCustomText}
@@ -762,7 +1165,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs sm:text-sm font-black text-amber-950">
-                📝 Добавь свой текст для Караоке-чтения ({lang === 'en' ? 'на английском' : 'на русском'}):
+                📝 Добавь свой текст для Караоке-чтения ({lang === 'en' ? 'на английском' : 'на русском'}, до {MAX_COOP_CUSTOM_TEXT_LENGTH} симв.):
               </span>
               <div className="flex items-center gap-2 flex-wrap">
                 <button
@@ -801,7 +1204,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 className="sm:w-64 px-3 py-2 rounded-xl bg-white border border-amber-300 text-slate-800 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
               <span className="text-[11px] font-bold text-amber-800 self-center">
-                Текст сохраняется автоматически и не пропадёт после обновления страницы.
+                {isCoopRoomActive
+                  ? 'Текст автоматически передастся твоему напарнику по комнате!'
+                  : 'Текст сохраняется автоматически и не пропадёт после обновления страницы.'}
               </span>
             </div>
 
@@ -809,11 +1214,19 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               data-testid="karaoke-custom-textarea"
               value={customTextDraft}
               onChange={(e) => {
-                setCustomTextDraft(e.target.value);
+                const rawVal = e.target.value;
+                if (rawVal.length > MAX_COOP_CUSTOM_TEXT_LENGTH) {
+                  setCustomTextWarning(
+                    `Максимальная длина текста для синхронизации — ${MAX_COOP_CUSTOM_TEXT_LENGTH} символов.`
+                  );
+                  setCustomTextDraft(rawVal.slice(0, MAX_COOP_CUSTOM_TEXT_LENGTH));
+                } else {
+                  setCustomTextDraft(rawVal);
+                }
                 if (customTextError) setCustomTextError(null);
               }}
               rows={4}
-              maxLength={3000}
+              maxLength={MAX_COOP_CUSTOM_TEXT_LENGTH}
               placeholder={
                 lang === 'en'
                   ? 'Paste or type any English text or story here...'
@@ -845,7 +1258,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 data-testid="karaoke-apply-custom-text-btn"
                 className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs sm:text-sm shadow-2xs transition cursor-pointer"
               >
-                Начать читать этот текст
+                {isCoopRoomActive && isCoopHost
+                  ? 'Сохранить и отправить напарнику'
+                  : 'Начать читать этот текст'}
               </button>
             </div>
           </form>
@@ -862,7 +1277,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 <span>{currentStory?.emoji}</span>
                 <span data-testid="karaoke-active-story-title">{currentStory?.title}</span>
               </span>
-              {selectedStoryId === 'custom' && (
+              {selectedStoryId === 'custom' && (!isCoopPlayerRace || isCoopHost) && (
                 <button
                   type="button"
                   data-testid="karaoke-edit-custom-btn"
@@ -925,6 +1340,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                   if (isListeningRef.current) {
                     stopKaraokeMic();
                     onCatActionChange('idle');
+                    publishSelfKaraokeState({ readingIsMicListening: false });
                   }
                   speakReadingText(token.clean, lang);
                 }}
@@ -1084,7 +1500,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
             <button
               type="button"
               data-testid="karaoke-restart-btn"
-              onClick={resetStoryProgress}
+              onClick={() => resetStoryProgress(false)}
               title="Начать чтение этого текста сначала (клавиша 4)"
               className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs border border-slate-300 transition cursor-pointer"
             >
@@ -1135,7 +1551,14 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
             <p className="text-xs sm:text-sm font-bold text-emerald-800">
               Прочитано слов: <b className="tabular-nums">{matchedCount}</b> из{' '}
               <b className="tabular-nums">{totalWords}</b> · Итоговая точность:{' '}
-              <b className="tabular-nums">{accuracyPercent}%</b> · Бонус за историю: <b>+25 XP</b>
+              <b className="tabular-nums">{accuracyPercent}%</b>
+              {elapsedSeconds > 0 ? (
+                <>
+                  {' '}
+                  · Время: <b className="tabular-nums">{elapsedSeconds} сек</b>
+                </>
+              ) : null}{' '}
+              · Бонус за историю: <b>+25 XP</b>
             </p>
             <div className="mt-2 flex items-center justify-center gap-2.5 flex-wrap">
               <button
@@ -1148,7 +1571,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               </button>
               <button
                 type="button"
-                onClick={resetStoryProgress}
+                onClick={() => resetStoryProgress(false)}
                 className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-2xs transition cursor-pointer"
               >
                 🔄 Прочитать историю ещё раз (4)

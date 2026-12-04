@@ -39,6 +39,9 @@ export interface CoopPlayerState {
   catLevel?: string;
   xp?: number;
   dailyWordsTyped?: number;
+  rewardGoalWords?: number;
+  assignedStudentGoalWords?: number;
+  assignedStudentGoalAt?: number;
   totalWordsTyped?: number;
   completedQuestsCount?: number;
   learnedLettersCount?: number;
@@ -110,6 +113,13 @@ export type CoopRoomEvent =
       text: string;
       tone: TeacherNotificationTone;
       speakAloud: boolean;
+      timestamp: number;
+    }
+  | {
+      type: 'teacher_set_reward_goal';
+      senderId: string;
+      senderName: string;
+      goalWords: number;
       timestamp: number;
     }
   | {
@@ -216,6 +226,82 @@ export function getOrCreateSessionPlayerId(storage?: Pick<Storage, 'getItem' | '
     }
   }
   return generated;
+}
+
+export const ACTIVE_ROOM_STORAGE_KEY = 'typecat_active_room_session_v1';
+export const LAST_STUDY_CODE_STORAGE_KEY = 'typecat_last_study_code_v1';
+
+export interface PersistedRoomSession {
+  roomCode: string;
+  role: RoomParticipantRole;
+  isHost: boolean;
+  updatedAt: number;
+}
+
+export function saveActiveRoomSession(
+  session: { roomCode: string; role: RoomParticipantRole; isHost: boolean },
+  storage?: Pick<Storage, 'setItem'>
+): void {
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!store || !isValidRoomCode(session.roomCode)) return;
+  const payload: PersistedRoomSession = {
+    roomCode: session.roomCode.trim(),
+    role: session.role,
+    isHost: session.isHost,
+    updatedAt: Date.now(),
+  };
+  try {
+    store.setItem(ACTIVE_ROOM_STORAGE_KEY, JSON.stringify(payload));
+    if (session.role === 'teacher' || session.role === 'student') {
+      store.setItem(LAST_STUDY_CODE_STORAGE_KEY, payload.roomCode);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadActiveRoomSession(
+  storage?: Pick<Storage, 'getItem'>,
+  now: number = Date.now(),
+  maxAgeMs: number = 12 * 60 * 60 * 1000
+): PersistedRoomSession | null {
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(ACTIVE_ROOM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedRoomSession>;
+    if (
+      !parsed ||
+      typeof parsed.roomCode !== 'string' ||
+      !isValidRoomCode(parsed.roomCode) ||
+      (parsed.role !== 'teacher' && parsed.role !== 'student' && parsed.role !== 'player') ||
+      typeof parsed.updatedAt !== 'number'
+    ) {
+      return null;
+    }
+    if (now - parsed.updatedAt > maxAgeMs) {
+      return null;
+    }
+    return {
+      roomCode: parsed.roomCode.trim(),
+      role: parsed.role,
+      isHost: Boolean(parsed.isHost),
+      updatedAt: parsed.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveRoomSession(storage?: Pick<Storage, 'removeItem'>): void {
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!store) return;
+  try {
+    store.removeItem(ACTIVE_ROOM_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export function pruneStalePlayers(

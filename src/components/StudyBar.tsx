@@ -19,15 +19,18 @@ import {
   ChevronUp,
   X,
   Sparkles,
-  BookOpen
+  BookOpen,
+  Gift
 } from 'lucide-react';
 import {
   CoopPlayerState,
   CoopActiveMode,
   RoomParticipantRole,
   TeacherNotificationTone,
-  isValidRoomCode
+  isValidRoomCode,
+  LAST_STUDY_CODE_STORAGE_KEY
 } from '../utils/mqttCoopRoom';
+import { REWARD_GOAL_PRESETS, sanitizeRewardGoalWords } from '../data/quests';
 import { CoopChatMessageItem } from './CatChatMode';
 import { speakRussianText } from '../utils/soundAndEffects';
 
@@ -50,6 +53,7 @@ interface StudyBarProps {
   playerName: string;
   onChangePlayerName: (name: string) => void;
   onCreateTeacherRoom: () => void;
+  onJoinTeacherRoom: (code: string) => void;
   onJoinStudentRoom: (code: string) => void;
   onLeaveStudyRoom: () => void;
   // Live voice (Alt + 3)
@@ -62,6 +66,8 @@ interface StudyBarProps {
   onSendTeacherNotification: (text: string, tone: TeacherNotificationTone, speakAloud: boolean) => void;
   onSwitchStudentMode: (mode: CoopActiveMode) => void;
   onStartStudentRound: () => void;
+  onSetStudentRewardGoal?: (goalWords: number) => void;
+  defaultRewardGoalWords?: number;
   // Chat with student / teacher
   chatMessages: CoopChatMessageItem[];
   onSendChatMessage: (text: string) => void;
@@ -136,6 +142,7 @@ export const StudyBar: React.FC<StudyBarProps> = ({
   playerName,
   onChangePlayerName,
   onCreateTeacherRoom,
+  onJoinTeacherRoom,
   onJoinStudentRoom,
   onLeaveStudyRoom,
   isMicTalking,
@@ -146,18 +153,34 @@ export const StudyBar: React.FC<StudyBarProps> = ({
   onSendTeacherNotification,
   onSwitchStudentMode,
   onStartStudentRound,
+  onSetStudentRewardGoal,
+  defaultRewardGoalWords = 200,
   chatMessages,
   onSendChatMessage,
   activeNotification,
   onDismissNotification,
 }) => {
-  const [joinCodeInput, setJoinCodeInput] = useState<string>('');
+  const [joinCodeInput, setJoinCodeInput] = useState<string>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_STUDY_CODE_STORAGE_KEY) : '';
+      return saved && isValidRoomCode(saved) ? saved.trim() : '';
+    } catch {
+      return '';
+    }
+  });
   const [customNotifyText, setCustomNotifyText] = useState<string>('');
   const [speakNotifyAloud, setSpeakNotifyAloud] = useState<boolean>(true);
   const [chatInput, setChatInput] = useState<string>('');
   const [isDashboardExpanded, setIsDashboardExpanded] = useState<boolean>(true);
   const [isStudentChatOpen, setIsStudentChatOpen] = useState<boolean>(false);
   const [sentNoticeFeedback, setSentNoticeFeedback] = useState<string | null>(null);
+  const [teacherAssignedGoal, setTeacherAssignedGoal] = useState<number>(() =>
+    sanitizeRewardGoalWords(defaultRewardGoalWords)
+  );
+  const [teacherGoalInput, setTeacherGoalInput] = useState<string>(() =>
+    String(sanitizeRewardGoalWords(defaultRewardGoalWords))
+  );
+  const [goalSavedFeedback, setGoalSavedFeedback] = useState<string | null>(null);
 
   const prevChatLenRef = useRef<number>(chatMessages.length);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -180,17 +203,47 @@ export const StudyBar: React.FC<StudyBarProps> = ({
   const isTeacher = studyRole === 'teacher';
   const isStudent = studyRole === 'student';
 
+  // Sync displayed student goal when partner telemetry reports their active rewardGoalWords
+  useEffect(() => {
+    if (partner?.rewardGoalWords) {
+      const clean = sanitizeRewardGoalWords(partner.rewardGoalWords);
+      setTeacherAssignedGoal(clean);
+      setTeacherGoalInput(String(clean));
+    }
+  }, [partner?.rewardGoalWords]);
+
+  const studentDailyWords = partner?.dailyWordsTyped ?? partner?.sessionWordsTotal ?? 0;
+  const studentGoalWords = sanitizeRewardGoalWords(partner?.rewardGoalWords ?? teacherAssignedGoal);
+  const studentGoalPercent = Math.min(100, Math.max(0, Math.round((studentDailyWords / studentGoalWords) * 100)));
+  const isStudentGoalReached = studentDailyWords >= studentGoalWords;
+
+  const handleApplyStudentGoal = (nextGoal: number) => {
+    const clean = sanitizeRewardGoalWords(nextGoal);
+    setTeacherAssignedGoal(clean);
+    setTeacherGoalInput(String(clean));
+    onSetStudentRewardGoal?.(clean);
+    setGoalSavedFeedback(`Цель в Награде для ученика: ${clean} слов`);
+    setTimeout(() => setGoalSavedFeedback(null), 2600);
+  };
+
   const formatClock = (seconds: number = 0) => {
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const handleJoinSubmit = (e: React.FormEvent) => {
+  const handleJoinStudentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = joinCodeInput.trim();
     if (isValidRoomCode(cleaned)) {
       onJoinStudentRoom(cleaned);
+    }
+  };
+
+  const handleJoinTeacherClick = () => {
+    const cleaned = joinCodeInput.trim();
+    if (isValidRoomCode(cleaned)) {
+      onJoinTeacherRoom(cleaned);
     }
   };
 
@@ -274,7 +327,7 @@ export const StudyBar: React.FC<StudyBarProps> = ({
           className="notranslate w-full max-w-7xl bg-gradient-to-r from-emerald-700 via-teal-700 to-indigo-800 text-white rounded-2xl shadow-md border border-emerald-400/50 px-3.5 py-3 mb-2 flex flex-col gap-3 animate-fade-in"
         >
           {!roomCode ? (
-            /* Study Mode Lobby: Create Room as Teacher OR Join by 2-digit code as Student */
+            /* Study Mode Lobby: Create Room as Teacher OR Enter/Return by 2-digit code as Teacher or Student */
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="flex items-center gap-1.5 font-black text-xs sm:text-sm bg-white/15 px-3 py-1.5 rounded-xl">
@@ -295,13 +348,16 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                 <button
                   type="button"
                   onClick={onCreateTeacherRoom}
-                  className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
                 >
                   <GraduationCap className="w-4 h-4" />
-                  <span>Создать комнату как Учитель</span>
+                  <span>Создать комнату (Учитель)</span>
                 </button>
 
-                <form onSubmit={handleJoinSubmit} className="flex items-center gap-1.5">
+                <form
+                  onSubmit={handleJoinStudentSubmit}
+                  className="flex items-center gap-1.5 flex-wrap bg-slate-950/30 border border-white/20 px-2.5 py-1.5 rounded-xl"
+                >
                   <input
                     type="text"
                     inputMode="numeric"
@@ -313,12 +369,25 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                     className="w-24 px-2.5 py-1.5 rounded-xl bg-white/95 text-slate-900 font-mono font-black text-xs text-center placeholder:text-slate-400 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-amber-300"
                   />
                   <button
-                    type="submit"
+                    type="button"
+                    data-testid="study-join-teacher-btn"
                     disabled={!isValidRoomCode(joinCodeInput)}
-                    className="px-3.5 py-1.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1 cursor-pointer"
+                    onClick={handleJoinTeacherClick}
+                    className="px-3 py-1.5 bg-amber-300 hover:bg-amber-200 disabled:opacity-40 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1 cursor-pointer"
+                    title="Войти или вернуться в комнату по коду как Учитель"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>Войти по коду (Учитель)</span>
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="study-join-student-btn"
+                    disabled={!isValidRoomCode(joinCodeInput)}
+                    className="px-3 py-1.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1 cursor-pointer"
+                    title="Войти или вернуться в комнату по коду как Ученик"
                   >
                     <LogIn className="w-3.5 h-3.5" />
-                    <span>Войти как Ученик</span>
+                    <span>Войти по коду (Ученик)</span>
                   </button>
                 </form>
               </div>
@@ -631,6 +700,93 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                             {partner?.learnedLettersCount ?? partner?.lettersMastered ?? 0} / 33
                           </div>
                         </div>
+                      </div>
+
+                      {/* Student Daily Reward Goal in "Награда" — Visible & Configurable by Teacher */}
+                      <div className="bg-slate-900/75 border border-amber-300/35 rounded-xl p-2.5 mb-2 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[11px] font-black text-amber-300 flex items-center gap-1">
+                            <Gift className="w-3.5 h-3.5" />
+                            <span>Цель ученика в «Награде» на сегодня:</span>
+                          </span>
+                          <span
+                            data-testid="teacher-student-reward-goal-progress"
+                            className={`text-xs font-mono font-black px-2 py-0.5 rounded-lg border ${
+                              isStudentGoalReached
+                                ? 'bg-emerald-500/30 text-emerald-200 border-emerald-400/50'
+                                : 'bg-amber-400/20 text-amber-200 border-amber-300/40'
+                            }`}
+                          >
+                            {studentDailyWords} / {studentGoalWords} слов ({studentGoalPercent}%)
+                          </span>
+                        </div>
+
+                        <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden border border-white/10">
+                          <div
+                            className={`h-full transition-all duration-300 rounded-full ${
+                              isStudentGoalReached
+                                ? 'bg-gradient-to-r from-emerald-400 to-teal-300'
+                                : 'bg-gradient-to-r from-amber-400 to-orange-500'
+                            }`}
+                            style={{ width: `${studentGoalPercent}%` }}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="text-[10px] font-bold text-slate-300 mr-0.5">
+                            Выставить цель:
+                          </span>
+                          {REWARD_GOAL_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              data-testid={`teacher-goal-preset-${preset}`}
+                              onClick={() => handleApplyStudentGoal(preset)}
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-black transition cursor-pointer ${
+                                studentGoalWords === preset
+                                  ? 'bg-amber-400 text-slate-950 shadow-2xs'
+                                  : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const num = Number(teacherGoalInput);
+                              if (Number.isFinite(num) && num >= 10) {
+                                handleApplyStudentGoal(num);
+                              }
+                            }}
+                            className="flex items-center gap-1 ml-auto"
+                          >
+                            <input
+                              type="number"
+                              min={10}
+                              max={2000}
+                              value={teacherGoalInput}
+                              onChange={(e) => setTeacherGoalInput(e.target.value)}
+                              aria-label="Выставить свою цель слов ученику"
+                              placeholder="Цифра..."
+                              className="w-16 px-2 py-0.5 rounded-lg bg-white/95 text-slate-900 font-mono font-black text-[11px] text-center focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              data-testid="teacher-set-goal-btn"
+                              className="px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black transition cursor-pointer"
+                            >
+                              Задать
+                            </button>
+                          </form>
+                        </div>
+
+                        {goalSavedFeedback && (
+                          <div className="text-[10px] font-bold text-emerald-300">
+                            ✓ {goalSavedFeedback}
+                          </div>
+                        )}
                       </div>
 
                       {/* Learned letters & Recent completed words */}

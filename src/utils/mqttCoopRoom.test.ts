@@ -143,6 +143,10 @@ import {
   getGlobalLobbyWildcardTopic,
   getGlobalLobbyPlayerTopic,
   getGlobalLobbyEventsTopic,
+  saveActiveRoomSession,
+  loadActiveRoomSession,
+  clearActiveRoomSession,
+  LAST_STUDY_CODE_STORAGE_KEY,
 } from './mqttCoopRoom';
 
 test('WebAudio 16kHz wideband PCM voice encoder/decoder, soft-knee limiter, and Global Co-op Lobby topics', () => {
@@ -186,4 +190,40 @@ test('WebAudio 16kHz wideband PCM voice encoder/decoder, soft-knee limiter, and 
   assert.equal(decodedFloat32[0], 0);
 });
 
+test('saveActiveRoomSession, loadActiveRoomSession, and clearActiveRoomSession persist teacher/student room across refreshes', () => {
+  const memory = new Map<string, string>();
+  const mockStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memory.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memory.delete(k);
+    },
+  };
 
+  saveActiveRoomSession({ roomCode: '42', role: 'teacher', isHost: true }, mockStorage);
+  assert.equal(mockStorage.getItem(LAST_STUDY_CODE_STORAGE_KEY), '42');
+
+  const loaded = loadActiveRoomSession(mockStorage);
+  assert.ok(loaded);
+  assert.equal(loaded.roomCode, '42');
+  assert.equal(loaded.role, 'teacher');
+  assert.equal(loaded.isHost, true);
+
+  // Expired sessions (> 12 hours old) are cleared automatically
+  const expiredNow = loaded.updatedAt + 13 * 60 * 60 * 1000;
+  assert.equal(loadActiveRoomSession(mockStorage, expiredNow), null);
+
+  // Save student session and clear it explicitly
+  saveActiveRoomSession({ roomCode: '88', role: 'student', isHost: false }, mockStorage);
+  const studentLoaded = loadActiveRoomSession(mockStorage);
+  assert.ok(studentLoaded);
+  assert.equal(studentLoaded.roomCode, '88');
+  assert.equal(studentLoaded.role, 'student');
+
+  clearActiveRoomSession(mockStorage);
+  assert.equal(loadActiveRoomSession(mockStorage), null);
+  // Last study code remains remembered for 1-tap rejoin
+  assert.equal(mockStorage.getItem(LAST_STUDY_CODE_STORAGE_KEY), '88');
+});

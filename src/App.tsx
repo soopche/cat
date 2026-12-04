@@ -95,7 +95,10 @@ import {
   VoiceChunkPacket,
   generateTwoDigitRoomCode,
   getOrCreateSessionPlayerId,
-  findOrCreateRandomRoom
+  findOrCreateRandomRoom,
+  saveActiveRoomSession,
+  loadActiveRoomSession,
+  clearActiveRoomSession
 } from './utils/mqttCoopRoom';
 import { LiveVoiceCommunicator } from './utils/liveVoiceChat';
 import { Play, Pause, StopCircle } from 'lucide-react';
@@ -363,6 +366,8 @@ export default function App() {
   coopSharedConfigRef.current = coopSharedConfig;
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const lastAppliedTeacherGoalAtRef = useRef<number>(0);
+  const hasRestoredRoomSessionRef = useRef<boolean>(false);
 
   // Modals
   const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
@@ -1057,6 +1062,7 @@ export default function App() {
         catLevel: level,
         xp,
         dailyWordsTyped: questCounters.dailyWords,
+        rewardGoalWords: sanitizeRewardGoalWords(questCounters.rewardGoalWords),
         totalWordsTyped: questCounters.totalWords,
         completedQuestsCount,
         learnedLettersCount: learnedList.length,
@@ -1072,13 +1078,28 @@ export default function App() {
     level,
     xp,
     questCounters.dailyWords,
+    questCounters.rewardGoalWords,
     questCounters.totalWords,
     questCounters.learnedAlphabetLetters,
     achievements,
     recentCompletedWords,
   ]);
 
+  const applyRewardGoalWordsLocally = useCallback((nextGoal: number) => {
+    const cleanGoal = sanitizeRewardGoalWords(nextGoal);
+    setCustomGoalInput(String(cleanGoal));
+    setQuestCounters(prev => {
+      const alreadyReached = prev.dailyWords >= cleanGoal;
+      return {
+        ...prev,
+        rewardGoalWords: cleanGoal,
+        rewardGoalCelebrated: alreadyReached ? 1 : 0,
+      };
+    });
+  }, []);
+
   const handleLeaveCoopRoom = useCallback(() => {
+    clearActiveRoomSession();
     if (voiceCommRef.current) {
       voiceCommRef.current.destroy();
       voiceCommRef.current = null;
@@ -1134,6 +1155,13 @@ export default function App() {
     roomRoleRef.current = role;
     setCoopConnectionStatus('connecting');
     setCoopChatMessages([]);
+    saveActiveRoomSession({ roomCode: code, role, isHost: asHost });
+
+    if (role === 'teacher' || role === 'student') {
+      setIsStudyOpen(true);
+    } else {
+      setIsCoopOpen(true);
+    }
 
     // In regular Co-op ('player'), switch off classic_pet (or global_chat when joining a partner's room) to speed_text.
     // In Study Mode ('teacher' | 'student'), allow ALL modes including classic_pet!
@@ -1169,6 +1197,7 @@ export default function App() {
       catLevel: level,
       xp,
       dailyWordsTyped: questCounters.dailyWords,
+      rewardGoalWords: sanitizeRewardGoalWords(questCounters.rewardGoalWords),
       totalWordsTyped: questCounters.totalWords,
       completedQuestsCount,
       learnedLettersCount: learnedList.length,
@@ -1189,6 +1218,20 @@ export default function App() {
     const manager = new MqttCoopRoomManager(code, initialSelfState, {
       onPlayersChange: (playersList) => {
         setCoopPlayers(playersList);
+        if (roomRoleRef.current === 'student') {
+          const teacherPeer = playersList.find(
+            p => p.playerId !== selfPlayerId && p.role === 'teacher' && p.assignedStudentGoalWords
+          );
+          if (
+            teacherPeer &&
+            teacherPeer.assignedStudentGoalWords &&
+            teacherPeer.assignedStudentGoalAt &&
+            teacherPeer.assignedStudentGoalAt > lastAppliedTeacherGoalAtRef.current
+          ) {
+            lastAppliedTeacherGoalAtRef.current = teacherPeer.assignedStudentGoalAt;
+            applyRewardGoalWordsLocally(teacherPeer.assignedStudentGoalWords);
+          }
+        }
       },
       onConnectionChange: (status) => {
         setCoopConnectionStatus(status);
@@ -1251,6 +1294,22 @@ export default function App() {
               speakRussianText(ev.text);
             }
           }
+        } else if (ev.type === 'teacher_set_reward_goal') {
+          const cleanGoal = sanitizeRewardGoalWords(ev.goalWords);
+          lastAppliedTeacherGoalAtRef.current = Math.max(lastAppliedTeacherGoalAtRef.current, ev.timestamp);
+          applyRewardGoalWordsLocally(cleanGoal);
+          if (roomRoleRef.current === 'student') {
+            setActiveTeacherNotification({
+              id: `tgoal_${ev.timestamp}`,
+              senderName: ev.senderName,
+              text: `🎯 Новая цель в Награде на сегодня: ${cleanGoal} слов!`,
+              tone: 'task',
+              timestamp: ev.timestamp,
+            });
+            if (soundEnabledRef.current) {
+              playCorrectBeep();
+            }
+          }
         }
       },
     });
@@ -1268,12 +1327,28 @@ export default function App() {
     coopSessionRewardSec,
     questCounters.learnedAlphabetLetters,
     questCounters.dailyWords,
+    questCounters.rewardGoalWords,
     questCounters.totalWords,
     achievements,
     level,
     xp,
     recentCompletedWords,
+    applyRewardGoalWordsLocally,
   ]);
+
+  // Automatically restore active Study or Co-op room after a page refresh (e.g. on mobile phones)
+  useEffect(() => {
+    if (hasRestoredRoomSessionRef.current) return;
+    hasRestoredRoomSessionRef.current = true;
+    const savedSession = loadActiveRoomSession();
+    if (savedSession) {
+      joinOrCreateCoopRoom(
+        savedSession.roomCode,
+        savedSession.role === 'teacher' ? true : savedSession.isHost,
+        savedSession.role
+      );
+    }
+  }, [joinOrCreateCoopRoom]);
 
   const handleCreateCoopRoom = useCallback((): string => {
     const newCode = generateTwoDigitRoomCode();
@@ -1310,6 +1385,10 @@ export default function App() {
   const handleCreateTeacherRoom = useCallback(() => {
     const newCode = generateTwoDigitRoomCode();
     joinOrCreateCoopRoom(newCode, true, 'teacher');
+  }, [joinOrCreateCoopRoom]);
+
+  const handleJoinTeacherRoom = useCallback((code: string) => {
+    joinOrCreateCoopRoom(code.trim(), true, 'teacher');
   }, [joinOrCreateCoopRoom]);
 
   const handleJoinStudentRoom = useCallback((code: string) => {
@@ -1580,16 +1659,31 @@ export default function App() {
 
   const handleSetRewardGoalWords = useCallback((nextGoal: number) => {
     const cleanGoal = sanitizeRewardGoalWords(nextGoal);
-    setCustomGoalInput(String(cleanGoal));
-    setQuestCounters(prev => {
-      const alreadyReached = prev.dailyWords >= cleanGoal;
-      return {
-        ...prev,
-        rewardGoalWords: cleanGoal,
-        rewardGoalCelebrated: alreadyReached ? 1 : 0,
-      };
-    });
-  }, []);
+    applyRewardGoalWordsLocally(cleanGoal);
+    if (roomManagerRef.current) {
+      if (roomRoleRef.current === 'teacher') {
+        const now = Date.now();
+        const effectiveName =
+          stateSnapshotRef.current.playerName.trim() || user?.displayName || 'Учитель';
+        roomManagerRef.current.updateSelfState({
+          rewardGoalWords: cleanGoal,
+          assignedStudentGoalWords: cleanGoal,
+          assignedStudentGoalAt: now,
+        });
+        roomManagerRef.current.publishEvent({
+          type: 'teacher_set_reward_goal',
+          senderId: selfPlayerId,
+          senderName: effectiveName,
+          goalWords: cleanGoal,
+          timestamp: now,
+        });
+      } else {
+        roomManagerRef.current.updateSelfState({
+          rewardGoalWords: cleanGoal,
+        });
+      }
+    }
+  }, [applyRewardGoalWordsLocally, selfPlayerId, user]);
 
   const handleToggleRewardWorkout = () => {
     setCustomGoalInput(String(rewardGoalWords));
@@ -1891,8 +1985,16 @@ export default function App() {
           onToggleReward={handleToggleRewardWorkout}
           isRewardMode={isRewardMode}
           rewardSeconds={rewardSeconds}
-          sessionWordCount={sessionWordCount}
-          rewardGoalWords={rewardGoalWords}
+          sessionWordCount={
+            roomRole === 'teacher' && coopPartner
+              ? coopPartner.dailyWordsTyped ?? coopPartner.sessionWordsTotal ?? 0
+              : sessionWordCount
+          }
+          rewardGoalWords={
+            roomRole === 'teacher' && coopPartner?.rewardGoalWords
+              ? sanitizeRewardGoalWords(coopPartner.rewardGoalWords)
+              : rewardGoalWords
+          }
           streakDays={streakDays}
           isCoopOpen={isCoopOpen}
           coopRoomCode={coopRoomCode}
@@ -1952,6 +2054,7 @@ export default function App() {
           playerName={playerName}
           onChangePlayerName={setPlayerName}
           onCreateTeacherRoom={handleCreateTeacherRoom}
+          onJoinTeacherRoom={handleJoinTeacherRoom}
           onJoinStudentRoom={handleJoinStudentRoom}
           onLeaveStudyRoom={handleLeaveCoopRoom}
           isMicTalking={isMicTalking}
@@ -1962,6 +2065,8 @@ export default function App() {
           onSendTeacherNotification={handleSendTeacherNotification}
           onSwitchStudentMode={(mode) => handleSelectMode(mode)}
           onStartStudentRound={handleStartCoopRoundFromBar}
+          onSetStudentRewardGoal={handleSetRewardGoalWords}
+          defaultRewardGoalWords={rewardGoalWords}
           chatMessages={coopChatMessages}
           onSendChatMessage={handleSendCoopChatMessage}
           activeNotification={activeTeacherNotification}

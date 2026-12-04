@@ -44,6 +44,8 @@ export interface TeacherNotificationBannerItem {
 
 interface StudyBarProps {
   isOpen: boolean;
+  isPanelCollapsed?: boolean;
+  onTogglePanelCollapse?: () => void;
   onCloseStudy: () => void;
   roomCode: string | null;
   studyRole: RoomParticipantRole;
@@ -64,7 +66,7 @@ interface StudyBarProps {
   onToggleMic: () => void;
   // Teacher actions
   onSendTeacherNotification: (text: string, tone: TeacherNotificationTone, speakAloud: boolean) => void;
-  onSwitchStudentMode: (mode: CoopActiveMode) => void;
+  onSwitchStudentMode: (mode: CoopActiveMode, readingSubMode?: 'words' | 'karaoke') => void;
   onStartStudentRound: () => void;
   onSetStudentRewardGoal?: (goalWords: number) => void;
   defaultRewardGoalWords?: number;
@@ -114,7 +116,7 @@ const QUICK_TEACHER_NOTIFICATIONS: {
   },
 ];
 
-function getModeTitle(mode?: string): string {
+function getModeTitle(mode?: string, readingSubMode?: 'words' | 'karaoke'): string {
   switch (mode) {
     case 'classic_pet':
       return '🐱 Питомец-Котик';
@@ -126,6 +128,8 @@ function getModeTitle(mode?: string): string {
       return '🔤 Буквенный спринт';
     case 'cat_chat':
       return '💬 Диалог';
+    case 'reading':
+      return readingSubMode === 'karaoke' ? '🎤 Чтение: караоке' : '🗣️ Чтение: слова';
     default:
       return '🐱 Тренажёр';
   }
@@ -133,6 +137,8 @@ function getModeTitle(mode?: string): string {
 
 export const StudyBar: React.FC<StudyBarProps> = ({
   isOpen,
+  isPanelCollapsed = false,
+  onTogglePanelCollapse,
   onCloseStudy,
   roomCode,
   studyRole,
@@ -263,11 +269,21 @@ export const StudyBar: React.FC<StudyBarProps> = ({
     setChatInput('');
   };
 
+  const effectiveDashboardOpen = !isPanelCollapsed && isDashboardExpanded;
+
+  const handleToggleCollapse = () => {
+    if (onTogglePanelCollapse) {
+      onTogglePanelCollapse();
+    } else {
+      setIsDashboardExpanded((v) => !v);
+    }
+  };
+
   if (!isOpen && !roomCode && !activeNotification) return null;
 
   return (
     <>
-      {/* Prominent Floating Teacher Notification Popup for Student */}
+      {/* Prominent Floating Teacher Notification Popup for Student (ALWAYS visible even if StudyBar is collapsed!) */}
       {activeNotification && (
         <div
           data-testid="teacher-notification-banner"
@@ -321,10 +337,12 @@ export const StudyBar: React.FC<StudyBarProps> = ({
         </div>
       )}
 
-      {isOpen && (
+      {/* When Teacher collapses the dashboard via "Свернуть пульт", hide the heavy box (controls remain in TopFocusBar),
+          OR for Student when isPanelCollapsed is false (or chat/mic row is shown), render compact student bar */}
+      {isOpen && (!isPanelCollapsed || !roomCode) && (
         <div
           translate="no"
-          className="notranslate w-full max-w-7xl bg-gradient-to-r from-emerald-700 via-teal-700 to-indigo-800 text-white rounded-2xl shadow-md border border-emerald-400/50 px-3.5 py-3 mb-2 flex flex-col gap-3 animate-fade-in"
+          className="notranslate w-full max-w-7xl bg-gradient-to-r from-emerald-700 via-teal-700 to-indigo-800 text-white rounded-2xl shadow-md border border-emerald-400/50 px-3 sm:px-3.5 py-2.5 mb-2 flex flex-col gap-2.5 animate-fade-in"
         >
           {!roomCode ? (
             /* Study Mode Lobby: Create Room as Teacher OR Enter/Return by 2-digit code as Teacher or Student */
@@ -347,6 +365,7 @@ export const StudyBar: React.FC<StudyBarProps> = ({
 
                 <button
                   type="button"
+                  data-testid="study-create-teacher-btn"
                   onClick={onCreateTeacherRoom}
                   className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
                 >
@@ -360,6 +379,7 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                 >
                   <input
                     type="text"
+                    data-testid="study-room-code-input"
                     inputMode="numeric"
                     maxLength={2}
                     value={joinCodeInput}
@@ -404,148 +424,163 @@ export const StudyBar: React.FC<StudyBarProps> = ({
             </div>
           ) : (
             /* Active Study Room (Teacher or Student view) */
-            <div className="flex flex-col gap-3">
-              {/* Top Status & Live Phone Microphone Row */}
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div
-                    data-testid="study-room-status"
-                    className="bg-slate-950/40 border border-white/25 px-3 py-1.5 rounded-xl font-mono font-black text-xs sm:text-sm flex items-center gap-2 shadow-inner"
-                  >
-                    <Wifi
-                      className={`w-3.5 h-3.5 ${
-                        connectionStatus === 'connected'
-                          ? 'text-emerald-400'
-                          : 'text-amber-300 animate-pulse'
-                      }`}
-                    />
-                    <span>
-                      Код урока: {roomCode} | {isTeacher ? '👩‍🏫 Учитель' : '🎒 Ученик'}
-                    </span>
-                  </div>
-
-                  {/* Partner connection status */}
-                  {partner ? (
-                    <span className="text-xs font-bold bg-emerald-500/30 border border-emerald-300/50 px-3 py-1.5 rounded-xl flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+            <div className="flex flex-col gap-2.5">
+              {/* Top Status & Live Phone Microphone Row (Always visible on mobile & desktop, never hidden!) */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div
+                      data-testid="study-room-status"
+                      className="bg-slate-950/40 border border-white/25 px-3 py-1.5 rounded-xl font-mono font-black text-xs sm:text-sm flex items-center gap-2 shadow-inner"
+                    >
+                      <Wifi
+                        className={`w-3.5 h-3.5 ${
+                          connectionStatus === 'connected'
+                            ? 'text-emerald-400'
+                            : 'text-amber-300 animate-pulse'
+                        }`}
+                      />
                       <span>
-                        {isTeacher ? `Ученик на связи: ${partner.name}` : `Учитель на связи: ${partner.name}`}
+                        Код урока: {roomCode} | {isTeacher ? '👩‍🏫 Учитель' : '🎒 Ученик'}
                       </span>
-                    </span>
-                  ) : (
-                    <span className="text-xs font-bold bg-white/10 px-3 py-1.5 rounded-xl text-amber-200">
-                      ⏳ Скажи ученику код <b className="font-mono text-white">{roomCode}</b> для входа в «Учёба»
-                    </span>
-                  )}
+                    </div>
 
-                  {/* Two-Way Live Voice Button (Alt + 3) for BOTH Teacher and Student */}
-                  <button
-                    type="button"
-                    data-testid="study-mic-toggle"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onToggleMic();
-                    }}
-                    className={`px-3.5 py-1.5 rounded-xl font-black text-xs transition flex items-center gap-2 shadow-md cursor-pointer ${
-                      isMicTalking
-                        ? 'bg-rose-500 hover:bg-rose-600 text-white ring-2 ring-amber-300'
-                        : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                    }`}
-                    title="Живая голосовая связь как по телефону (горячая клавиша Alt + 3)"
-                  >
-                    {isMicTalking ? (
-                      <>
-                        <Mic className="w-4 h-4 animate-bounce shrink-0" />
-                        <span>Микрофон ВКЛ — В эфире (Alt + 3)</span>
-                        <span
-                          className="w-12 h-2.5 bg-rose-950/60 rounded-full overflow-hidden border border-white/30 inline-flex items-center"
-                          title={`Уровень твоего голоса: ${micVolumePercent}%`}
-                        >
-                          <span
-                            className="h-full bg-gradient-to-r from-emerald-300 via-amber-300 to-white rounded-full transition-all duration-75"
-                            style={{ width: `${Math.max(12, micVolumePercent)}%` }}
-                          />
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <MicOff className="w-4 h-4 shrink-0" />
+                    {/* Partner connection status */}
+                    {partner ? (
+                      <span className="text-xs font-bold bg-emerald-500/30 border border-emerald-300/50 px-2.5 py-1 rounded-xl flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                         <span>
                           {isTeacher
-                            ? '🎙️ Говорить ученику (Alt + 3)'
-                            : '🎙️ Ответить учителю голосом (Alt + 3)'}
+                            ? `Ученик: ${partner.name}`
+                            : `Учитель: ${partner.name}`}
                         </span>
-                      </>
+                      </span>
+                    ) : (
+                      <span className="text-xs font-bold bg-white/10 px-2.5 py-1 rounded-xl text-amber-200">
+                        {isTeacher ? (
+                          <>
+                            ⏳ Скажи ученику код <b className="font-mono text-white">{roomCode}</b>
+                          </>
+                        ) : (
+                          <>⏳ Ожидание подключения учителя...</>
+                        )}
+                      </span>
                     )}
-                  </button>
 
-                  {/* Live indicator when the OTHER participant is talking or audio packets are arriving */}
-                  {(partner?.isVoiceTalking || isReceivingPartnerAudio) && (
-                    <span className="px-3 py-1.5 rounded-xl bg-rose-500/90 border border-amber-200 text-white font-black text-xs flex items-center gap-1.5 animate-pulse shadow">
-                      <Volume2 className="w-4 h-4" />
-                      <span>
-                        {isTeacher
-                          ? `🔊 Ученик (${partner?.name || 'Ребёнок'}) говорит в микрофон...`
-                          : `🔊 Учитель (${partner?.name || 'Учитель'}) говорит... Слушай!`}
-                      </span>
-                    </span>
-                  )}
-
-                  {micError && (
-                    <span className="text-xs bg-rose-900/70 border border-rose-300/50 text-rose-100 px-2.5 py-1 rounded-xl font-bold">
-                      ⚠️ {micError}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {isStudent && (
+                    {/* Two-Way Live Voice Button (Alt + 3) — ALWAYS rendered for both Student and Teacher on mobile & desktop */}
                     <button
                       type="button"
-                      onClick={() => setIsStudentChatOpen((v) => !v)}
-                      className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      data-testid="study-mic-toggle"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onToggleMic();
+                      }}
+                      className={`min-h-[40px] px-4 py-2 rounded-xl font-black text-xs sm:text-sm transition flex items-center gap-2 shadow-md active:scale-95 touch-manipulation cursor-pointer ${
+                        isMicTalking
+                          ? 'bg-rose-500 hover:bg-rose-600 text-white ring-2 ring-amber-300'
+                          : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                      }`}
+                      title="Живая голосовая связь как по телефону (горячая клавиша Alt + 3)"
                     >
-                      <MessageCircle className="w-4 h-4 text-amber-300" />
-                      <span>
-                        Переписка с учителем ({chatMessages.length})
-                      </span>
+                      {isMicTalking ? (
+                        <>
+                          <Mic className="w-4 h-4 animate-bounce shrink-0" />
+                          <span>🔴 Выкл. микрофон (В эфире)</span>
+                          <span
+                            className="w-10 sm:w-12 h-2.5 bg-rose-950/60 rounded-full overflow-hidden border border-white/30 inline-flex items-center"
+                            title={`Уровень твоего голоса: ${micVolumePercent}%`}
+                          >
+                            <span
+                              className="h-full bg-gradient-to-r from-emerald-300 via-amber-300 to-white rounded-full transition-all duration-75"
+                              style={{ width: `${Math.max(12, micVolumePercent)}%` }}
+                            />
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <MicOff className="w-4 h-4 shrink-0" />
+                          <span>
+                            {isTeacher ? '🎤 Говорить ученику' : '🎤 Сказать учителю'}
+                          </span>
+                          <span className="hidden md:inline text-[11px] opacity-75">(Alt+3)</span>
+                        </>
+                      )}
                     </button>
-                  )}
 
-                  {isTeacher && (
+                    {/* Live indicator when the OTHER participant is talking or audio packets are arriving */}
+                    {(partner?.isVoiceTalking || isReceivingPartnerAudio) && (
+                      <span
+                        data-testid="study-partner-talking-badge"
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/90 border border-amber-200 text-white font-black text-xs flex items-center gap-1.5 animate-pulse shadow"
+                      >
+                        <Volume2 className="w-4 h-4 shrink-0" />
+                        <span>
+                          {isTeacher
+                            ? `🔊 Ученик (${partner?.name || 'Ребёнок'}) говорит...`
+                            : `🔊 Учитель (${partner?.name || 'Учитель'}) говорит... Слушай!`}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {isStudent && (
+                      <button
+                        type="button"
+                        data-testid="study-student-chat-toggle"
+                        onClick={() => setIsStudentChatOpen((v) => !v)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <MessageCircle className="w-4 h-4 text-amber-300" />
+                        <span>Чат с учителем ({chatMessages.length})</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => setIsDashboardExpanded((v) => !v)}
-                      className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1 transition cursor-pointer"
+                      data-testid="study-collapse-btn"
+                      onClick={handleToggleCollapse}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1 transition cursor-pointer"
                     >
-                      {isDashboardExpanded ? (
+                      {effectiveDashboardOpen ? (
                         <>
                           <ChevronUp className="w-4 h-4" />
-                          <span>Свернуть пульт</span>
+                          <span>{isTeacher ? '^ Свернуть пульт' : 'Свернуть'}</span>
                         </>
                       ) : (
                         <>
                           <ChevronDown className="w-4 h-4" />
-                          <span>Развернуть пульт учителя</span>
+                          <span>{isTeacher ? 'Развернуть пульт' : 'Развернуть'}</span>
                         </>
                       )}
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={onLeaveStudyRoom}
-                    className="px-3 py-1.5 bg-rose-500/80 hover:bg-rose-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Выйти</span>
-                  </button>
+                    <button
+                      type="button"
+                      data-testid="study-leave-room-btn"
+                      onClick={onLeaveStudyRoom}
+                      className="min-h-[38px] px-3 py-1.5 bg-rose-500/80 hover:bg-rose-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Выйти</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Microphone permission / browser error clearly shown right below the button on mobile & desktop */}
+                {micError && (
+                  <div
+                    data-testid="study-mic-error"
+                    className="w-full text-xs bg-rose-900/80 border border-rose-300/60 text-rose-100 px-3 py-2 rounded-xl font-bold flex items-center gap-2"
+                  >
+                    <span>⚠️ {micError}</span>
+                  </div>
+                )}
               </div>
 
               {/* TEACHER LIVE DASHBOARD: Live screen monitoring, Quick Notifications, Completed Work Inspection & Chat */}
-              {isTeacher && isDashboardExpanded && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-1">
+              {isTeacher && effectiveDashboardOpen && (
+                <div data-testid="teacher-dashboard" className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-1">
                   {/* Column 1: Live Student Screen & Remote Mode Control */}
                   <div className="bg-slate-950/35 border border-white/20 rounded-2xl p-3.5 flex flex-col justify-between gap-3">
                     <div>
@@ -554,83 +589,196 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                           <Eye className="w-4 h-4" />
                           1. Что ученик делает сейчас
                         </span>
-                        <span className="text-[11px] font-bold bg-white/15 px-2.5 py-0.5 rounded-full">
-                          {partner ? getModeTitle(partner.mode) : 'Ожидание ученика'}
+                        <span
+                          data-testid="teacher-col1-student-mode-badge"
+                          className="text-[11px] font-bold bg-white/15 px-2.5 py-0.5 rounded-full"
+                        >
+                          {partner
+                            ? getModeTitle(partner.mode, partner.readingSubMode)
+                            : 'Ожидание ученика'}
                         </span>
                       </div>
 
                       {partner ? (
-                        <div className="flex flex-col gap-2.5">
-                          {/* Live word / text being typed by student */}
-                          <div className="bg-slate-900/75 border border-white/15 rounded-xl p-3">
-                            <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">
-                              Текущее слово / текст на экране у ребёнка:
-                            </div>
-                            {partner.currentTargetWord ? (
-                              <div className="font-mono text-lg sm:text-xl font-black tracking-wider break-words leading-snug">
-                                {partner.currentTargetWord.slice(0, 100).split('').map((ch, idx) => {
-                                  const typedLen = (partner.currentTypedText || '').length;
-                                  const isDone = idx < typedLen;
-                                  const isCurrent = idx === typedLen;
-                                  return (
-                                    <span
-                                      key={idx}
-                                      className={
-                                        isDone
-                                          ? 'text-emerald-400'
-                                          : isCurrent
-                                          ? 'text-amber-300 underline decoration-2'
-                                          : 'text-slate-400'
-                                      }
-                                    >
-                                      {ch}
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <div className="text-xs text-slate-300 italic">
-                                Ученик выбирает задание или готовится к старту...
-                              </div>
-                            )}
-                          </div>
+                        partner.mode === 'reading' ? (
+                          /* Live Student Reading Telemetry in Column 1 */
+                          <div
+                            data-testid="teacher-col1-reading-telemetry"
+                            className="flex flex-col gap-2.5"
+                          >
+                            <div className="bg-slate-900/75 border border-white/15 rounded-xl p-3 flex flex-col gap-2">
+                              <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                <span className="text-[11px] font-black text-teal-200 flex items-center gap-1.5">
+                                  <span>{partner.readingLang === 'en' ? '🇬🇧 EN' : '🇷🇺 RU'}</span>
+                                  <span>•</span>
+                                  <span className="truncate max-w-[170px]">
+                                    {partner.readingTitle ||
+                                      (partner.readingSubMode === 'karaoke'
+                                        ? 'Караоке-чтение'
+                                        : 'Слова и слоги')}
+                                  </span>
+                                </span>
 
-                          {/* Live Metrics Grid */}
-                          <div className="grid grid-cols-4 gap-1.5 text-center">
-                            <div className="bg-white/10 rounded-xl p-2">
-                              <div className="text-[10px] text-white/70">Скорость</div>
-                              <div className="text-sm font-mono font-black text-amber-300">
-                                {partner.wpm} WPM
+                                {partner.readingIsMicListening ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-500/90 text-white text-[10px] font-black animate-pulse">
+                                    🔴 Слушает микрофон...
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-300 text-[10px] font-bold">
+                                    Микрофон ждёт
+                                  </span>
+                                )}
                               </div>
-                            </div>
-                            <div className="bg-white/10 rounded-xl p-2">
-                              <div className="text-[10px] text-white/70">Точность</div>
-                              <div className="text-sm font-mono font-black text-emerald-300">
-                                {partner.accuracy}%
+
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-slate-400">
+                                  Текущее слово на экране ученика:
+                                </div>
+                                <div
+                                  data-testid="teacher-student-reading-expected-word"
+                                  className="font-mono text-xl sm:text-2xl font-black text-amber-300 tracking-wider break-words"
+                                >
+                                  {partner.readingExpectedWord || '—'}
+                                </div>
                               </div>
+
+                              {(partner.readingHeardText ||
+                                partner.readingLastScore !== undefined ||
+                                partner.readingLastFeedback) && (
+                                <div className="pt-1.5 border-t border-white/10 flex flex-col gap-1">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                                    <span className="text-slate-300 font-bold">
+                                      Услышано:{' '}
+                                      <b className="font-mono text-white">
+                                        «{partner.readingHeardText || '—'}»
+                                      </b>
+                                    </span>
+                                    {partner.readingLastScore !== undefined && (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md font-mono font-black text-[11px] ${
+                                          partner.readingLastStatus === 'correct'
+                                            ? 'bg-emerald-500/30 text-emerald-200 border border-emerald-400/50'
+                                            : partner.readingLastStatus === 'close'
+                                            ? 'bg-amber-500/30 text-amber-200 border border-amber-400/50'
+                                            : 'bg-rose-500/30 text-rose-200 border border-rose-400/50'
+                                        }`}
+                                      >
+                                        {partner.readingLastScore}%
+                                      </span>
+                                    )}
+                                  </div>
+                                  {partner.readingLastFeedback && (
+                                    <div className="text-[11px] text-teal-100/90 leading-snug">
+                                      {partner.readingLastFeedback}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="bg-white/10 rounded-xl p-2">
-                              <div className="text-[10px] text-white/70">Прогресс</div>
-                              <div className="text-sm font-mono font-black text-sky-300">
-                                {partner.progressPercent}%
+
+                            {/* Reading Metrics Grid */}
+                            <div className="grid grid-cols-4 gap-1.5 text-center">
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Точность</div>
+                                <div className="text-sm font-mono font-black text-emerald-300">
+                                  {partner.accuracy}%
+                                </div>
                               </div>
-                            </div>
-                            <div className="bg-white/10 rounded-xl p-2">
-                              <div className="text-[10px] text-white/70">В текущем</div>
-                              <div className="text-sm font-mono font-black text-white">
-                                {partner.wordsCompleted} сл.
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Прогресс</div>
+                                <div className="text-sm font-mono font-black text-sky-300">
+                                  {partner.progressPercent}%
+                                </div>
+                              </div>
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Прочитано</div>
+                                <div className="text-sm font-mono font-black text-amber-300">
+                                  {partner.readingWordsRead ?? partner.wordsCompleted ?? 0}
+                                  {partner.readingWordsTotal ? `/${partner.readingWordsTotal}` : ''}
+                                </div>
+                              </div>
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Ошибок</div>
+                                <div className="text-sm font-mono font-black text-rose-300">
+                                  {partner.readingErrorsCount ?? 0}
+                                </div>
                               </div>
                             </div>
                           </div>
-                        </div>
+                        ) : (
+                          /* Standard Typing Telemetry in Column 1 */
+                          <div className="flex flex-col gap-2.5">
+                            {/* Live word / text being typed by student */}
+                            <div className="bg-slate-900/75 border border-white/15 rounded-xl p-3">
+                              <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">
+                                Текущее слово / текст на экране у ребёнка:
+                              </div>
+                              {partner.currentTargetWord ? (
+                                <div className="font-mono text-lg sm:text-xl font-black tracking-wider break-words leading-snug">
+                                  {partner.currentTargetWord.slice(0, 100).split('').map((ch, idx) => {
+                                    const typedLen = (partner.currentTypedText || '').length;
+                                    const isDone = idx < typedLen;
+                                    const isCurrent = idx === typedLen;
+                                    return (
+                                      <span
+                                        key={idx}
+                                        className={
+                                          isDone
+                                            ? 'text-emerald-400'
+                                            : isCurrent
+                                            ? 'text-amber-300 underline decoration-2'
+                                            : 'text-slate-400'
+                                        }
+                                      >
+                                        {ch}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <div className="text-xs text-slate-300 italic">
+                                  Ученик выбирает задание или готовится к старту...
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Live Metrics Grid */}
+                            <div className="grid grid-cols-4 gap-1.5 text-center">
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Скорость</div>
+                                <div className="text-sm font-mono font-black text-amber-300">
+                                  {partner.wpm} WPM
+                                </div>
+                              </div>
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Точность</div>
+                                <div className="text-sm font-mono font-black text-emerald-300">
+                                  {partner.accuracy}%
+                                </div>
+                              </div>
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">Прогресс</div>
+                                <div className="text-sm font-mono font-black text-sky-300">
+                                  {partner.progressPercent}%
+                                </div>
+                              </div>
+                              <div className="bg-white/10 rounded-xl p-2">
+                                <div className="text-[10px] text-white/70">В текущем</div>
+                                <div className="text-sm font-mono font-black text-white">
+                                  {partner.wordsCompleted} сл.
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )
                       ) : (
                         <div className="text-xs text-emerald-100/80 bg-white/5 rounded-xl p-4 text-center">
-                          Когда ребёнок введёт код <b className="text-amber-300 font-mono">{roomCode}</b> в разделе «Учёба», здесь в реальном времени появится каждое слово и буква, которую он печатает!
+                          Когда ребёнок введёт код <b className="text-amber-300 font-mono">{roomCode}</b> в разделе «Учёба», здесь в реальном времени появится каждое слово и буква, которую он печатает или читает!
                         </div>
                       )}
                     </div>
 
-                    {/* Teacher Remote Mode Switcher for Student */}
+                    {/* Teacher Remote Mode Switcher for Student (including both Reading modes: Words & Karaoke) */}
                     <div className="pt-2 border-t border-white/15">
                       <div className="text-[10px] font-bold uppercase text-emerald-200 mb-1.5">
                         Переключить режим у ученика / запустить старт:
@@ -643,18 +791,59 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                             { id: 'word_goal', label: '🎯 Марафон' },
                             { id: 'letter_sprint', label: '🔤 Буквы' },
                           ] as { id: CoopActiveMode; label: string }[]
-                        ).map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => onSwitchStudentMode(m.id)}
-                            className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold transition cursor-pointer"
-                          >
-                            {m.label}
-                          </button>
-                        ))}
+                        ).map((m) => {
+                          const isActive = partner?.mode === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              data-testid={`teacher-switch-mode-${m.id}`}
+                              onClick={() => onSwitchStudentMode(m.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                isActive
+                                  ? 'bg-emerald-400 text-slate-950 font-black shadow-2xs'
+                                  : 'bg-white/15 hover:bg-white/25 text-white'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          );
+                        })}
+
+                        {/* Reading Mode 1: Words & Syllables */}
                         <button
                           type="button"
+                          data-testid="teacher-switch-mode-reading-words"
+                          onClick={() => onSwitchStudentMode('reading', 'words')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            partner?.mode === 'reading' &&
+                            (partner?.readingSubMode === 'words' || !partner?.readingSubMode)
+                              ? 'bg-teal-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                              : 'bg-teal-500/30 hover:bg-teal-500/45 text-teal-100 border border-teal-300/40'
+                          }`}
+                          title="Переключить ученика и учителя в режим Чтение: Слова и слоги"
+                        >
+                          🗣️ Слова
+                        </button>
+
+                        {/* Reading Mode 2: Karaoke Reading */}
+                        <button
+                          type="button"
+                          data-testid="teacher-switch-mode-reading-karaoke"
+                          onClick={() => onSwitchStudentMode('reading', 'karaoke')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            partner?.mode === 'reading' && partner?.readingSubMode === 'karaoke'
+                              ? 'bg-teal-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                              : 'bg-teal-500/30 hover:bg-teal-500/45 text-teal-100 border border-teal-300/40'
+                          }`}
+                          title="Переключить ученика и учителя в режим Чтение: Караоке-истории и свой текст"
+                        >
+                          🎤 Караоке
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="teacher-start-round-btn"
                           onClick={onStartStudentRound}
                           className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black transition flex items-center gap-1 cursor-pointer ml-auto"
                         >

@@ -9,6 +9,7 @@ import {
   Wifi,
   Shuffle,
   Gift,
+  ChevronUp,
   X
 } from 'lucide-react';
 import {
@@ -18,6 +19,8 @@ import {
 
 interface CoopBarProps {
   isOpen: boolean;
+  isPanelCollapsed?: boolean;
+  onTogglePanelCollapse?: () => void;
   onCloseCoop: () => void;
   roomCode: string | null;
   isHost: boolean;
@@ -36,6 +39,8 @@ interface CoopBarProps {
 
 export const CoopBar: React.FC<CoopBarProps> = ({
   isOpen,
+  isPanelCollapsed = false,
+  onTogglePanelCollapse,
   onCloseCoop,
   roomCode,
   isHost,
@@ -53,7 +58,7 @@ export const CoopBar: React.FC<CoopBarProps> = ({
 }) => {
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
 
-  if (!isOpen) return null;
+  if (!isOpen || (roomCode && isPanelCollapsed)) return null;
 
   const selfPlayer = players.find((p) => p.playerId === selfId) || null;
   const partner = players.find((p) => p.playerId !== selfId) || null;
@@ -120,6 +125,7 @@ export const CoopBar: React.FC<CoopBarProps> = ({
 
             <button
               type="button"
+              data-testid="coop-create-room-btn"
               onClick={() => onCreateRoom()}
               disabled={isMatchmaking}
               className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
@@ -172,7 +178,7 @@ export const CoopBar: React.FC<CoopBarProps> = ({
           </button>
         </div>
       ) : (
-        /* Active Room Row: Код: XX | Игроков: N, Start Game button, Partner live stats & Leave */
+        /* Active Room Row: Код: XX | Игроков: N, Start Game button, Partner live stats, Collapse & Leave */
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             {/* Exact status badge: Код: XX | Игроков: N */}
@@ -247,14 +253,29 @@ export const CoopBar: React.FC<CoopBarProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onLeaveRoom}
-            className="px-3 py-1 bg-rose-500/80 hover:bg-rose-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-1 shadow-2xs cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Выйти</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onTogglePanelCollapse && (
+              <button
+                type="button"
+                data-testid="coop-collapse-btn"
+                onClick={onTogglePanelCollapse}
+                className="px-2.5 py-1 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer"
+                title="Свернуть панель кооператива в верхнюю строку"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+                <span>▴ Свернуть</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onLeaveRoom}
+              className="px-3 py-1 bg-rose-500/80 hover:bg-rose-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-1 shadow-2xs cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Выйти</span>
+            </button>
+          </div>
         </div>
       )}
     </div>

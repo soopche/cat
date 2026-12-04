@@ -14,6 +14,9 @@ import {
   Trash2,
   Edit3,
   Rocket,
+  ChevronDown,
+  ChevronUp,
+  BookOpen,
 } from 'lucide-react';
 import {
   READING_TEXTS,
@@ -51,6 +54,8 @@ interface KaraokeReadingGameProps {
   soundEnabled: boolean;
   speechSupported: boolean;
   isStudyRoomActive?: boolean;
+  isFocusMode?: boolean;
+  onRequestFocusMode?: (active: boolean) => void;
   // Co-op props
   isCoopRoomActive?: boolean;
   isCoopHost?: boolean;
@@ -116,6 +121,8 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   micMode = 'click',
   soundEnabled,
   speechSupported,
+  isFocusMode = false,
+  onRequestFocusMode,
   isCoopRoomActive = false,
   isCoopHost = false,
   coopPartner = null,
@@ -132,6 +139,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   const stories: ReadingStoryItem[] = useMemo(() => READING_TEXTS[lang], [lang]);
   const [selectedStoryId, setSelectedStoryId] = useState<string>(stories[0]?.id || '');
   const [showStoryTranslation, setShowStoryTranslation] = useState<boolean>(false);
+  const [isStoryPickerOpen, setIsStoryPickerOpen] = useState<boolean>(false);
 
   // Custom story state persisted per language ('ru' / 'en')
   const [customStory, setCustomStory] = useState<StoredCustomStory | null>(() =>
@@ -392,12 +400,21 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   );
 
   const handleHostStartKaraokeRace = useCallback(() => {
+    setIsStoryPickerOpen(false);
+    onRequestFocusMode?.(true);
     resetStoryProgress(true);
     publishHostKaraokeConfig(selectedStoryId, customStory, true);
     if (soundEnabledRef.current) {
       playCorrectBeep();
     }
-  }, [resetStoryProgress, publishHostKaraokeConfig, selectedStoryId, customStory]);
+  }, [resetStoryProgress, publishHostKaraokeConfig, selectedStoryId, customStory, onRequestFocusMode]);
+
+  // Collapse story picker when Focus Mode is enabled
+  useEffect(() => {
+    if (isFocusMode) {
+      setIsStoryPickerOpen(false);
+    }
+  }, [isFocusMode]);
 
   // Reload custom story and reset when language changes
   useEffect(() => {
@@ -458,6 +475,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         coopSharedConfig.readingRoundId !== appliedRoundIdRef.current
       ) {
         appliedRoundIdRef.current = coopSharedConfig.readingRoundId;
+        setIsStoryPickerOpen(false);
         resetStoryProgress(true);
         if (soundEnabledRef.current) {
           playCorrectBeep();
@@ -641,6 +659,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     stopKaraokeMic();
     cancelReadingSpeech();
     setMicError(null);
+    setIsStoryPickerOpen(false);
     keepListeningRef.current = true;
     onCatActionChange('smart');
 
@@ -911,6 +930,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     if (isCoopPlayerRace && !isCoopHost) return;
     setSelectedStoryId(storyId);
     setIsCustomEditorOpen(false);
+    setIsStoryPickerOpen(false);
     if (isCoopRoomActive && isCoopHost) {
       publishHostKaraokeConfig(storyId, customStory, false);
     }
@@ -1009,7 +1029,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   };
 
   return (
-    <div className="w-full flex flex-col gap-4">
+    <div data-testid="karaoke-reading-game-panel" className="w-full flex flex-col gap-4">
       <input
         ref={fileInputRef}
         type="file"
@@ -1034,17 +1054,35 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         selfFinishedAt={finishedAtTime}
         selfExpectedWord={tokens[currentIndex]?.clean}
         selfIsListening={isListening}
+        isFocusMode={isFocusMode}
         onStartNewRound={handleHostStartKaraokeRace}
       />
 
-      {/* Story Selector Bar + Custom Text Trigger + Co-op Start Race Button */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3 sm:p-4 flex flex-col gap-3">
+      {/* Compact Collapsible Story Selector Bar + Custom Text Trigger + Co-op Start Race Button */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs px-3 sm:px-4 py-2.5 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-xs sm:text-sm font-black text-slate-700">
-            {isCoopPlayerRace && !isCoopHost
-              ? '📖 История синхронизирована с Хостом комнаты:'
-              : '📖 Выбери добрую историю или загрузи свой текст:'}
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-slate-800 bg-teal-50 border border-teal-200 px-3 py-1 rounded-xl">
+              <span>{currentStory?.emoji}</span>
+              <span className="truncate max-w-[240px]">{currentStory?.title}</span>
+            </span>
+
+            <button
+              type="button"
+              data-testid="karaoke-toggle-story-picker-btn"
+              onClick={() => setIsStoryPickerOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs transition cursor-pointer"
+              title="Развернуть или свернуть список историй"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-teal-600" />
+              <span>📚 Выбрать историю</span>
+              {isStoryPickerOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
 
           <div className="flex items-center gap-2 flex-wrap">
             {lang === 'en' && currentStory?.hint && (
@@ -1073,7 +1111,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 type="button"
                 data-testid="karaoke-custom-text-btn"
                 onClick={handleOpenCustomTextPanel}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer whitespace-nowrap ${
                   selectedStoryId === 'custom' || isCustomEditorOpen
                     ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
                     : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
@@ -1089,7 +1127,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 type="button"
                 data-testid="karaoke-start-race-btn"
                 onClick={handleHostStartKaraokeRace}
-                className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm shadow-2xs transition active:scale-95 cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm shadow-2xs transition active:scale-95 cursor-pointer"
               >
                 <Rocket className="w-4 h-4" />
                 <span>🚀 Старт гонки чтения</span>
@@ -1098,54 +1136,56 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           </div>
         </div>
 
-        {/* Built-in Stories + Saved Custom Story Card */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-          {stories.map((story) => {
-            const isSelected = story.id === currentStory?.id && selectedStoryId !== 'custom';
-            return (
+        {/* Built-in Stories + Saved Custom Story Card (collapsible) */}
+        {isStoryPickerOpen && (
+          <div data-testid="karaoke-story-picker-drawer" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1 border-t border-slate-100">
+            {stories.map((story) => {
+              const isSelected = story.id === currentStory?.id && selectedStoryId !== 'custom';
+              return (
+                <button
+                  key={story.id}
+                  type="button"
+                  data-testid={`karaoke-story-${story.id}`}
+                  disabled={isCoopPlayerRace && !isCoopHost}
+                  onClick={() => handleSelectStory(story.id)}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer disabled:opacity-60 ${
+                    isSelected
+                      ? 'bg-teal-50 text-teal-900 border-teal-400 shadow-2xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <span className="text-lg shrink-0">{story.emoji}</span>
+                    <span className="truncate">{story.title}</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-400 shrink-0">
+                    {story.difficulty === 'easy' ? 'Лёгкий' : 'Средний'}
+                  </span>
+                </button>
+              );
+            })}
+
+            {customStory && (
               <button
-                key={story.id}
                 type="button"
-                data-testid={`karaoke-story-${story.id}`}
+                data-testid="karaoke-story-custom"
                 disabled={isCoopPlayerRace && !isCoopHost}
-                onClick={() => handleSelectStory(story.id)}
-                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer disabled:opacity-60 ${
-                  isSelected
-                    ? 'bg-teal-50 text-teal-900 border-teal-400 shadow-2xs'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                onClick={() => handleSelectStory('custom')}
+                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer disabled:opacity-60 ${
+                  selectedStoryId === 'custom'
+                    ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
+                    : 'bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 border-amber-200'
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
-                  <span className="text-lg shrink-0">{story.emoji}</span>
-                  <span className="truncate">{story.title}</span>
+                  <span className="text-lg shrink-0">📝</span>
+                  <span className="truncate">{customStory.title}</span>
                 </span>
-                <span className="text-[11px] font-bold text-slate-400 shrink-0">
-                  {story.difficulty === 'easy' ? 'Лёгкий' : 'Средний'}
-                </span>
+                <span className="text-[11px] font-bold text-amber-700 shrink-0">Свой</span>
               </button>
-            );
-          })}
-
-          {customStory && (
-            <button
-              type="button"
-              data-testid="karaoke-story-custom"
-              disabled={isCoopPlayerRace && !isCoopHost}
-              onClick={() => handleSelectStory('custom')}
-              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-black border transition cursor-pointer disabled:opacity-60 ${
-                selectedStoryId === 'custom'
-                  ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-2xs'
-                  : 'bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 border-amber-200'
-              }`}
-            >
-              <span className="flex items-center gap-2 truncate">
-                <span className="text-lg shrink-0">📝</span>
-                <span className="truncate">{customStory.title}</span>
-              </span>
-              <span className="text-[11px] font-bold text-amber-700 shrink-0">Свой</span>
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         {customTextWarning && (
           <div

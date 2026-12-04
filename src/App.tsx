@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { 
-  HeaderBar 
-} from './components/HeaderBar';
+import {
+  AppSidebar
+} from './components/AppSidebar';
+import {
+  TopFocusBar
+} from './components/TopFocusBar';
 import { 
   ClassicPetMode 
 } from './components/ClassicPetMode';
@@ -288,6 +291,18 @@ export default function App() {
   const initialSave = useMemo(() => loadInitialLocalSave(), []);
 
   const [currentMode, setCurrentMode] = useState<AppMode>('classic_pet');
+  const [requestedReadingSubMode, setRequestedReadingSubMode] = useState<'words' | 'karaoke'>('words');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('typecat_sidebar_collapsed_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
+  const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
+  const [isStudyPanelCollapsed, setIsStudyPanelCollapsed] = useState<boolean>(false);
+  const [isCoopPanelCollapsed, setIsCoopPanelCollapsed] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
   const [playerName, setPlayerName] = useState<string>(initialSave.playerName);
 
@@ -1281,12 +1296,22 @@ export default function App() {
         if (ev.type === 'sync_config' || ev.type === 'start_round') {
           setCoopSharedConfig(ev.config);
           coopSharedConfigRef.current = ev.config;
+          if (ev.config.readingSubMode === 'words' || ev.config.readingSubMode === 'karaoke') {
+            setRequestedReadingSubMode(ev.config.readingSubMode);
+          }
           if (ev.config.mode) {
             setCurrentMode(ev.config.mode);
-            manager.updateSelfState({ mode: ev.config.mode });
+            manager.updateSelfState({
+              mode: ev.config.mode,
+              ...(ev.config.readingSubMode ? { readingSubMode: ev.config.readingSubMode } : {}),
+            });
           }
           if (ev.type === 'start_round') {
             setCoopRoundTrigger(t => t + 1);
+            if (roomRoleRef.current !== 'teacher') {
+              setIsSidebarCollapsed(true);
+              setIsCoopPanelCollapsed(true);
+            }
           }
         } else if (ev.type === 'request_config') {
           if (isCoopHostRef.current && coopSharedConfigRef.current) {
@@ -1553,6 +1578,10 @@ export default function App() {
   const handleStartCoopRoundFromBar = useCallback(() => {
     if (!roomManagerRef.current || !isCoopHostRef.current) return;
     setCoopRoundTrigger(t => t + 1);
+    if (roomRoleRef.current !== 'teacher') {
+      setIsSidebarCollapsed(true);
+      setIsCoopPanelCollapsed(true);
+    }
   }, []);
 
   const handleUpdateCoopSelfProgress = useCallback((patch: Partial<CoopPlayerState>) => {
@@ -1604,8 +1633,12 @@ export default function App() {
   );
 
   const handleSelectMode = useCallback(
-    (nextMode: AppMode) => {
+    (nextMode: AppMode, readingSubMode?: 'words' | 'karaoke') => {
       setCurrentMode(nextMode);
+      const effectiveSubMode = readingSubMode || requestedReadingSubMode;
+      if (readingSubMode) {
+        setRequestedReadingSubMode(readingSubMode);
+      }
       if (nextMode === 'global_chat') {
         setHasGlobalChatBadge(false);
         return;
@@ -1613,16 +1646,70 @@ export default function App() {
       if (roomManagerRef.current && (nextMode !== 'classic_pet' || roomRoleRef.current !== 'player')) {
         roomManagerRef.current.updateSelfState({
           mode: nextMode,
+          ...(nextMode === 'reading' ? { readingSubMode: effectiveSubMode } : {}),
           progressPercent: 0,
           isFinished: false,
         });
         if (isCoopHostRef.current) {
-          handlePublishCoopConfig({ mode: nextMode }, false);
+          handlePublishCoopConfig(
+            {
+              mode: nextMode,
+              ...(nextMode === 'reading' ? { readingSubMode: effectiveSubMode } : {}),
+            },
+            false
+          );
         }
       }
     },
-    [handlePublishCoopConfig]
+    [handlePublishCoopConfig, requestedReadingSubMode]
   );
+
+  // Persist sidebar collapsed state in localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem('typecat_sidebar_collapsed_v1', isSidebarCollapsed ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }, [isSidebarCollapsed]);
+
+  const handleToggleFocusMode = useCallback(() => {
+    setIsFocusMode(prev => {
+      const next = !prev;
+      if (next) {
+        setIsSidebarCollapsed(true);
+        setIsCoopPanelCollapsed(true);
+        setIsStudyPanelCollapsed(true);
+      } else {
+        setIsSidebarCollapsed(false);
+        setIsStudyPanelCollapsed(false);
+        setIsCoopPanelCollapsed(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRequestFocusMode = useCallback((active: boolean) => {
+    if (roomRoleRef.current === 'teacher') return;
+    setIsFocusMode(active);
+    if (active) {
+      setIsSidebarCollapsed(true);
+      setIsCoopPanelCollapsed(true);
+    }
+  }, []);
+
+  // Press Escape to exit Focus Mode
+  useEffect(() => {
+    if (!isFocusMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFocusMode(false);
+        setIsSidebarCollapsed(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFocusMode]);
 
   const coopPartner = useMemo(
     () => coopPlayers.find(p => p.playerId !== selfPlayerId) || null,
@@ -2040,11 +2127,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Main App Layout */}
-      <div className="w-full max-w-7xl flex flex-col items-center">
-        {/* Header Bar with Quests, Wardrobe, Study Mode, and Co-op triggers */}
-        <HeaderBar
+      {/* Main Hybrid App Layout (Collapsible Left Sidebar + Main Workspace Column) */}
+      <div className="w-full max-w-[1440px] flex items-start gap-3">
+        <AppSidebar
+          isCollapsed={isSidebarCollapsed}
+          isMobileDrawerOpen={isMobileDrawerOpen}
+          onToggleCollapse={() => {
+            setIsSidebarCollapsed(prev => !prev);
+            if (isFocusMode) setIsFocusMode(false);
+          }}
+          onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
           currentMode={currentMode}
+          activeReadingSubMode={requestedReadingSubMode}
           onSelectMode={handleSelectMode}
           user={user}
           onLogin={handleGoogleLogin}
@@ -2059,19 +2153,6 @@ export default function App() {
           onOpenQuests={() => setShowQuestsModal(true)}
           unclaimedQuestsCount={unclaimedQuestsCount}
           onOpenHelp={() => setShowHelp(true)}
-          onToggleReward={handleToggleRewardWorkout}
-          isRewardMode={isRewardMode}
-          rewardSeconds={rewardSeconds}
-          sessionWordCount={
-            roomRole === 'teacher' && coopPartner
-              ? coopPartner.dailyWordsTyped ?? coopPartner.sessionWordsTotal ?? 0
-              : sessionWordCount
-          }
-          rewardGoalWords={
-            roomRole === 'teacher' && coopPartner?.rewardGoalWords
-              ? sanitizeRewardGoalWords(coopPartner.rewardGoalWords)
-              : rewardGoalWords
-          }
           streakDays={streakDays}
           isCoopOpen={isCoopOpen}
           coopRoomCode={coopRoomCode}
@@ -2090,6 +2171,7 @@ export default function App() {
               }
             } else {
               setIsCoopOpen(true);
+              setIsCoopPanelCollapsed(false);
               if (currentMode !== 'global_chat') {
                 setHasGlobalChatBadge(true);
               }
@@ -2110,299 +2192,233 @@ export default function App() {
               setIsStudyOpen(false);
             } else {
               setIsStudyOpen(true);
+              setIsStudyPanelCollapsed(false);
             }
           }}
         />
 
-        {/* Study Mode Bar (Teacher & Student live tracking, notifications, chat & two-way Alt+3 phone mic) */}
-        <StudyBar
-          isOpen={isStudyOpen || isStudyRoomActive}
-          onCloseStudy={() => {
-            if (isStudyRoomActive) {
-              handleLeaveCoopRoom();
-            }
-            setIsStudyOpen(false);
-          }}
-          roomCode={isStudyRoomActive ? coopRoomCode : null}
-          studyRole={roomRole}
-          connectionStatus={coopConnectionStatus}
-          players={coopPlayers}
-          selfId={selfPlayerId}
-          playerName={playerName}
-          onChangePlayerName={setPlayerName}
-          onCreateTeacherRoom={handleCreateTeacherRoom}
-          onJoinTeacherRoom={handleJoinTeacherRoom}
-          onJoinStudentRoom={handleJoinStudentRoom}
-          onLeaveStudyRoom={handleLeaveCoopRoom}
-          isMicTalking={isMicTalking}
-          micVolumePercent={micVolumePercent}
-          isReceivingPartnerAudio={isReceivingPartnerAudio}
-          micError={micError}
-          onToggleMic={handleToggleStudyMic}
-          onSendTeacherNotification={handleSendTeacherNotification}
-          onSwitchStudentMode={(mode) => handleSelectMode(mode)}
-          onStartStudentRound={handleStartCoopRoundFromBar}
-          onSetStudentRewardGoal={handleSetRewardGoalWords}
-          defaultRewardGoalWords={rewardGoalWords}
-          chatMessages={coopChatMessages}
-          onSendChatMessage={handleSendCoopChatMessage}
-          activeNotification={activeTeacherNotification}
-          onDismissNotification={() => setActiveTeacherNotification(null)}
-        />
-
-        {/* Lazy Co-op Multiplayer Bar (MQTT over WebSockets - connects only when user opens Co-op) */}
-        <CoopBar
-          isOpen={isCoopOpen && !isStudyRoomActive}
-          onCloseCoop={() => {
-            handleLeaveCoopRoom();
-            setIsCoopOpen(false);
-            setHasGlobalChatBadge(false);
-            if (currentMode === 'global_chat') {
-              setCurrentMode('classic_pet');
-            }
-          }}
-          roomCode={roomRole === 'player' ? coopRoomCode : null}
-          isHost={isCoopHost}
-          connectionStatus={coopConnectionStatus}
-          isMatchmaking={isMatchmaking}
-          players={coopPlayers}
-          selfId={selfPlayerId}
-          playerName={playerName}
-          onChangePlayerName={setPlayerName}
-          onCreateRoom={handleCreateCoopRoom}
-          onJoinRoom={handleJoinCoopRoom}
-          onFindRandomPlayer={handleFindRandomCoopPlayer}
-          onLeaveRoom={handleLeaveCoopRoom}
-          onStartCoopRound={handleStartCoopRoundFromBar}
-        />
-
-        {/* Reward Training Notification Banner */}
-        {isRewardMode && (
-          <div
-            data-testid="reward-active-banner"
-            className="w-full max-w-4xl bg-gradient-to-r from-amber-100 via-amber-50 to-orange-100 border-2 border-amber-300 text-amber-950 px-4 py-2.5 rounded-2xl mb-2 flex items-center justify-between text-xs font-bold animate-fade-in shadow-sm flex-wrap gap-2"
-          >
-            <span className="flex items-center gap-2">
-              <span className="text-xl">{rewardGoalInfo.isGoalReached ? '🏆' : '🎁'}</span>
-              <span>
-                {rewardGoalInfo.isGoalReached ? (
-                  <b className="text-emerald-800">
-                    Молодец! Ты напечатал {rewardGoalWords} слов за сегодня! Можешь отдыхать!
-                  </b>
-                ) : (
-                  <>
-                    Цель тренировки на сегодня: <b>{sessionWordCount} из {rewardGoalWords} слов</b> (осталось {rewardGoalInfo.wordsRemaining})
-                  </>
-                )}
-              </span>
-            </span>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="bg-white/90 px-2.5 py-1 rounded-xl text-amber-900 border border-amber-300">
-                Слов сегодня: <b>{sessionWordCount} / {rewardGoalWords}</b>
-              </span>
-              <span className="bg-amber-200 px-3 py-1 rounded-xl text-amber-950 font-mono text-sm font-black border border-amber-300">
-                +{formatTimerClock(rewardSeconds)}
-              </span>
-              {isCoopRoomActive && coopPartner && (
-                <span className="bg-indigo-600 text-white px-2.5 py-1 rounded-xl border border-indigo-400 flex items-center gap-1.5 shadow-2xs">
-                  <span>🐾 Друг ({coopPartner.name}): Слов <b>{coopPartner.sessionWordsTotal}</b></span>
-                  <span>|</span>
-                  <span className="font-mono text-amber-200">+{formatTimerClock(coopPartner.rewardSecondsTotal)}</span>
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsRewardTimerActive(true)}
-                className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-sm transition active:scale-95 cursor-pointer"
-                title="Открыть настройки цели слов и таймер отдыха"
-              >
-                Цель и отдых 🍿
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsRewardMode(false)}
-                className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl transition cursor-pointer"
-                title="Скрыть полоску режима награды"
-              >
-                Выкл
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Content View Based on Active Mode */}
-        <main className="w-full flex flex-col items-center mt-1">
-          {currentMode === 'classic_pet' && (
-            <ClassicPetMode
-              stats={stats}
-              onUpdateStats={(updater) => {
-                typedInCurrentSessionRef.current = true;
-                setStatsDate(getTodayLocalDateString());
-                setStats(updater);
-              }}
-              xp={xp}
-              level={level}
-              displayLevel={displayLevel}
-              onAddXp={handleAddXp}
-              wordsTypedCount={wordsTypedCount}
-              onIncrementWordsCount={() => {}}
-              soundEnabled={soundEnabled}
-              kbScale={kbScale}
-              onSetKbScale={setKbScale}
-              isMobileMode={isMobileMode}
-              onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
-              isRewardMode={isRewardMode}
-              onAddRewardSeconds={(sec) => setRewardSeconds(s => s + sec)}
-              rewardSeconds={rewardSeconds}
-              sessionWordCount={sessionWordCount}
-              onIncrementSessionWordCount={() => {}}
-              onWordCompleted={handleWordCompletedInAnyMode}
-              questAnnounceMessage={questAnnounceMessage}
-              onClearQuestAnnounce={() => setQuestAnnounceMessage(null)}
-              onUnlockAchievement={unlockAchievement}
-              isStudyRoomActive={isStudyRoomActive}
-              onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
-            />
-          )}
-
-          {currentMode === 'speed_text' && (
-            <SpeedTextMode
-              user={user}
-              playerName={playerName}
-              onChangePlayerName={setPlayerName}
-              soundEnabled={soundEnabled}
-              onSaveRecord={handleSaveScoreRecord}
-              onAddXp={handleAddXp}
-              kbScale={kbScale}
-              onSetKbScale={setKbScale}
-              isMobileMode={isMobileMode}
-              onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
-              isRewardMode={isRewardMode}
-              onWordCompleted={handleWordCompletedInAnyMode}
-              onSpeedTextCompleted={handleSpeedTextCompleted}
-              isCoopRoomActive={isCoopRoomActive}
-              isCoopHost={isCoopHost}
-              coopPartner={coopPartner}
-              coopSharedConfig={coopSharedConfig}
-              coopRoundTrigger={coopRoundTrigger}
-              onPublishCoopConfig={handlePublishCoopConfig}
-              onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
-            />
-          )}
-
-          {currentMode === 'word_goal' && (
-            <WordGoalMode
-              user={user}
-              playerName={playerName}
-              onChangePlayerName={setPlayerName}
-              soundEnabled={soundEnabled}
-              onSaveRecord={handleSaveScoreRecord}
-              onAddXp={handleAddXp}
-              kbScale={kbScale}
-              onSetKbScale={setKbScale}
-              isMobileMode={isMobileMode}
-              onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
-              isRewardMode={isRewardMode}
-              onWordCompleted={handleWordCompletedInAnyMode}
-              onMarathonCompleted={handleMarathonCompleted}
-              isCoopRoomActive={isCoopRoomActive}
-              isCoopHost={isCoopHost}
-              coopPartner={coopPartner}
-              coopSharedConfig={coopSharedConfig}
-              coopRoundTrigger={coopRoundTrigger}
-              onPublishCoopConfig={handlePublishCoopConfig}
-              onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
-            />
-          )}
-
-          {currentMode === 'letter_sprint' && (
-            <LetterSprintMode
-              user={user}
-              playerName={playerName}
-              onChangePlayerName={setPlayerName}
-              soundEnabled={soundEnabled}
-              onSaveRecord={handleSaveScoreRecord}
-              onAddXp={handleAddXp}
-              kbScale={kbScale}
-              onSetKbScale={setKbScale}
-              isMobileMode={isMobileMode}
-              onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
-              isRewardMode={isRewardMode}
-              onWordCompleted={handleWordCompletedInAnyMode}
-              onUnlockAchievement={unlockAchievement}
-              onLetterMastered={handleLetterMastered}
-              learnedAlphabetLetters={parseLearnedAlphabetLetters(questCounters.learnedAlphabetLetters)}
-              isCoopRoomActive={isCoopRoomActive}
-              isCoopHost={isCoopHost}
-              coopPartner={coopPartner}
-              coopSharedConfig={coopSharedConfig}
-              coopRoundTrigger={coopRoundTrigger}
-              onPublishCoopConfig={handlePublishCoopConfig}
-              onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
-            />
-          )}
-
-          {currentMode === 'cat_chat' && (
-            <CatChatMode
-              catLevel={displayLevel}
-              soundEnabled={soundEnabled}
-              onAddXp={handleAddXp}
-              kbScale={kbScale}
-              onSetKbScale={setKbScale}
-              isMobileMode={isMobileMode}
-              onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
-              isRewardMode={isRewardMode}
-              onWordCompleted={handleWordCompletedInAnyMode}
-              onChatSent={handleChatSent}
-              isCoopRoomActive={isCoopRoomActive}
-              coopRoomCode={coopRoomCode}
-              coopPartner={coopPartner}
-              coopChatMessages={coopChatMessages}
-              onSendCoopChatMessage={handleSendCoopChatMessage}
-              onClearCoopChatMessages={() => setCoopChatMessages([])}
-              selfPlayerId={selfPlayerId}
-            />
-          )}
-
-          {currentMode === 'global_chat' && (
-            <GlobalCoopChatMode
-              catLevel={displayLevel}
-              soundEnabled={soundEnabled}
-              onAddXp={handleAddXp}
-              kbScale={kbScale}
-              onSetKbScale={setKbScale}
-              isMobileMode={isMobileMode}
-              onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
-              onWordCompleted={handleWordCompletedInAnyMode}
-              onChatSent={handleChatSent}
-              selfPlayerId={selfPlayerId}
-              coopRoomCode={roomRole === 'player' ? coopRoomCode : null}
-              globalOnlinePlayers={globalOnlinePlayers}
-              globalChatMessages={globalChatMessages}
-              globalLobbyStatus={globalLobbyStatus}
-              onSendGlobalChatMessage={handleSendGlobalChatMessage}
-              onClearGlobalChatMessages={() => setGlobalChatMessages([])}
-              onCreateRoom={handleCreateCoopRoom}
-              onJoinRoom={handleJoinCoopRoom}
-            />
-          )}
-
-          {currentMode === 'reading' && (
-            <React.Suspense
-              fallback={
-                <div className="w-full max-w-3xl bg-white/90 rounded-3xl border border-teal-200 p-8 text-center font-black text-teal-800 shadow-xs">
-                  Загружаем тренажёр чтения вслух... 📖
-                </div>
+        {/* Right Main Content Column */}
+        <div className="flex-1 min-w-0 flex flex-col items-center w-full">
+          {/* Single Slim Top Focus Bar */}
+          <TopFocusBar
+            currentMode={currentMode}
+            activeReadingSubMode={requestedReadingSubMode}
+            isSidebarCollapsed={isSidebarCollapsed}
+            onOpenSidebar={() => {
+              if (window.innerWidth < 1024) {
+                setIsMobileDrawerOpen(prev => !prev);
+              } else {
+                setIsSidebarCollapsed(prev => !prev);
+                if (isFocusMode) setIsFocusMode(false);
               }
+            }}
+            isFocusMode={isFocusMode}
+            onToggleFocusMode={handleToggleFocusMode}
+            isStudyRoomActive={isStudyRoomActive}
+            studyRoomCode={isStudyRoomActive ? coopRoomCode : null}
+            studyRole={roomRole}
+            isStudyPanelExpanded={!isStudyPanelCollapsed}
+            onToggleStudyPanel={() => setIsStudyPanelCollapsed(prev => !prev)}
+            isMicTalking={isMicTalking}
+            micVolumePercent={micVolumePercent}
+            isReceivingPartnerAudio={isReceivingPartnerAudio}
+            onToggleStudyMic={handleToggleStudyMic}
+            isCoopRoomActive={isCoopRoomActive && !isStudyRoomActive}
+            coopRoomCode={roomRole === 'player' ? coopRoomCode : null}
+            coopPlayersCount={Math.max(1, coopPlayers.length)}
+            isCoopPanelExpanded={!isCoopPanelCollapsed}
+            onToggleCoopPanel={() => setIsCoopPanelCollapsed(prev => !prev)}
+            onToggleReward={handleToggleRewardWorkout}
+            isRewardMode={isRewardMode}
+            rewardSeconds={rewardSeconds}
+            sessionWordCount={
+              roomRole === 'teacher' && coopPartner
+                ? coopPartner.dailyWordsTyped ?? coopPartner.sessionWordsTotal ?? 0
+                : sessionWordCount
+            }
+            rewardGoalWords={
+              roomRole === 'teacher' && coopPartner?.rewardGoalWords
+                ? sanitizeRewardGoalWords(coopPartner.rewardGoalWords)
+                : rewardGoalWords
+            }
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled(!soundEnabled)}
+            onOpenQuests={() => setShowQuestsModal(true)}
+            unclaimedQuestsCount={unclaimedQuestsCount}
+          />
+
+          {/* Study Mode Bar (Teacher & Student live tracking, notifications, chat & two-way Alt+3 / mobile 1-tap mic) */}
+          <StudyBar
+            isOpen={isStudyOpen || isStudyRoomActive}
+            isPanelCollapsed={isStudyPanelCollapsed}
+            onTogglePanelCollapse={() => setIsStudyPanelCollapsed(prev => !prev)}
+            onCloseStudy={() => {
+              if (isStudyRoomActive) {
+                handleLeaveCoopRoom();
+              }
+              setIsStudyOpen(false);
+              setIsStudyPanelCollapsed(false);
+            }}
+            roomCode={isStudyRoomActive ? coopRoomCode : null}
+            studyRole={roomRole}
+            connectionStatus={coopConnectionStatus}
+            players={coopPlayers}
+            selfId={selfPlayerId}
+            playerName={playerName}
+            onChangePlayerName={setPlayerName}
+            onCreateTeacherRoom={handleCreateTeacherRoom}
+            onJoinTeacherRoom={handleJoinTeacherRoom}
+            onJoinStudentRoom={handleJoinStudentRoom}
+            onLeaveStudyRoom={handleLeaveCoopRoom}
+            isMicTalking={isMicTalking}
+            micVolumePercent={micVolumePercent}
+            isReceivingPartnerAudio={isReceivingPartnerAudio}
+            micError={micError}
+            onToggleMic={handleToggleStudyMic}
+            onSendTeacherNotification={handleSendTeacherNotification}
+            onSwitchStudentMode={(mode, readingSubMode) => handleSelectMode(mode, readingSubMode)}
+            onStartStudentRound={handleStartCoopRoundFromBar}
+            onSetStudentRewardGoal={handleSetRewardGoalWords}
+            defaultRewardGoalWords={rewardGoalWords}
+            chatMessages={coopChatMessages}
+            onSendChatMessage={handleSendCoopChatMessage}
+            activeNotification={activeTeacherNotification}
+            onDismissNotification={() => setActiveTeacherNotification(null)}
+          />
+
+          {/* Lazy Co-op Multiplayer Bar (MQTT over WebSockets - connects only when user opens Co-op) */}
+          <CoopBar
+            isOpen={isCoopOpen && !isStudyRoomActive}
+            isPanelCollapsed={isCoopPanelCollapsed}
+            onTogglePanelCollapse={() => setIsCoopPanelCollapsed(prev => !prev)}
+            onCloseCoop={() => {
+              handleLeaveCoopRoom();
+              setIsCoopOpen(false);
+              setIsCoopPanelCollapsed(false);
+              setHasGlobalChatBadge(false);
+              if (currentMode === 'global_chat') {
+                setCurrentMode('classic_pet');
+              }
+            }}
+            roomCode={roomRole === 'player' ? coopRoomCode : null}
+            isHost={isCoopHost}
+            connectionStatus={coopConnectionStatus}
+            isMatchmaking={isMatchmaking}
+            players={coopPlayers}
+            selfId={selfPlayerId}
+            playerName={playerName}
+            onChangePlayerName={setPlayerName}
+            onCreateRoom={handleCreateCoopRoom}
+            onJoinRoom={handleJoinCoopRoom}
+            onFindRandomPlayer={handleFindRandomCoopPlayer}
+            onLeaveRoom={handleLeaveCoopRoom}
+            onStartCoopRound={handleStartCoopRoundFromBar}
+          />
+
+          {/* Reward Training Notification Banner */}
+          {isRewardMode && (
+            <div
+              data-testid="reward-active-banner"
+              className="w-full max-w-4xl bg-gradient-to-r from-amber-100 via-amber-50 to-orange-100 border-2 border-amber-300 text-amber-950 px-4 py-2 rounded-2xl mb-2 flex items-center justify-between text-xs font-bold animate-fade-in shadow-sm flex-wrap gap-2"
             >
-              <ReadingHubMode
-                catLevel={displayLevel}
-                soundEnabled={soundEnabled}
+              <span className="flex items-center gap-2">
+                <span className="text-xl">{rewardGoalInfo.isGoalReached ? '🏆' : '🎁'}</span>
+                <span>
+                  {rewardGoalInfo.isGoalReached ? (
+                    <b className="text-emerald-800">
+                      Молодец! Ты напечатал {rewardGoalWords} слов за сегодня! Можешь отдыхать!
+                    </b>
+                  ) : (
+                    <>
+                      Цель тренировки на сегодня: <b>{sessionWordCount} из {rewardGoalWords} слов</b> (осталось {rewardGoalInfo.wordsRemaining})
+                    </>
+                  )}
+                </span>
+              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="bg-white/90 px-2.5 py-1 rounded-xl text-amber-900 border border-amber-300">
+                  Слов сегодня: <b>{sessionWordCount} / {rewardGoalWords}</b>
+                </span>
+                <span className="bg-amber-200 px-3 py-1 rounded-xl text-amber-950 font-mono text-sm font-black border border-amber-300">
+                  +{formatTimerClock(rewardSeconds)}
+                </span>
+                {isCoopRoomActive && coopPartner && (
+                  <span className="bg-indigo-600 text-white px-2.5 py-1 rounded-xl border border-indigo-400 flex items-center gap-1.5 shadow-2xs">
+                    <span>🐾 Друг ({coopPartner.name}): Слов <b>{coopPartner.sessionWordsTotal}</b></span>
+                    <span>|</span>
+                    <span className="font-mono text-amber-200">+{formatTimerClock(coopPartner.rewardSecondsTotal)}</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsRewardTimerActive(true)}
+                  className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-sm transition active:scale-95 cursor-pointer"
+                  title="Открыть настройки цели слов и таймер отдыха"
+                >
+                  Цель и отдых 🍿
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsRewardMode(false)}
+                  className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl transition cursor-pointer"
+                  title="Скрыть полоску режима награды"
+                >
+                  Выкл
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Content View Based on Active Mode */}
+          <main className="w-full flex flex-col items-center">
+            {currentMode === 'classic_pet' && (
+              <ClassicPetMode
+                stats={stats}
+                onUpdateStats={(updater) => {
+                  typedInCurrentSessionRef.current = true;
+                  setStatsDate(getTodayLocalDateString());
+                  setStats(updater);
+                }}
+                xp={xp}
+                level={level}
+                displayLevel={displayLevel}
                 onAddXp={handleAddXp}
-                onWordCompleted={handleWordCompletedInAnyMode}
-                onReadingTextCompleted={handleReadingTextCompleted}
+                wordsTypedCount={wordsTypedCount}
+                onIncrementWordsCount={() => {}}
+                soundEnabled={soundEnabled}
+                kbScale={kbScale}
+                onSetKbScale={setKbScale}
+                isMobileMode={isMobileMode}
+                onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
                 isRewardMode={isRewardMode}
+                onAddRewardSeconds={(sec) => setRewardSeconds(s => s + sec)}
+                rewardSeconds={rewardSeconds}
+                sessionWordCount={sessionWordCount}
+                onIncrementSessionWordCount={() => {}}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                questAnnounceMessage={questAnnounceMessage}
+                onClearQuestAnnounce={() => setQuestAnnounceMessage(null)}
+                onUnlockAchievement={unlockAchievement}
                 isStudyRoomActive={isStudyRoomActive}
+                onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+              />
+            )}
+
+            {currentMode === 'speed_text' && (
+              <SpeedTextMode
+                user={user}
+                playerName={playerName}
+                onChangePlayerName={setPlayerName}
+                soundEnabled={soundEnabled}
+                onSaveRecord={handleSaveScoreRecord}
+                onAddXp={handleAddXp}
+                kbScale={kbScale}
+                onSetKbScale={setKbScale}
+                isMobileMode={isMobileMode}
+                onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
+                isRewardMode={isRewardMode}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                onSpeedTextCompleted={handleSpeedTextCompleted}
                 isCoopRoomActive={isCoopRoomActive}
                 isCoopHost={isCoopHost}
                 coopPartner={coopPartner}
@@ -2410,11 +2426,139 @@ export default function App() {
                 coopRoundTrigger={coopRoundTrigger}
                 onPublishCoopConfig={handlePublishCoopConfig}
                 onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
-                roomRole={roomRole}
               />
-            </React.Suspense>
-          )}
-        </main>
+            )}
+
+            {currentMode === 'word_goal' && (
+              <WordGoalMode
+                user={user}
+                playerName={playerName}
+                onChangePlayerName={setPlayerName}
+                soundEnabled={soundEnabled}
+                onSaveRecord={handleSaveScoreRecord}
+                onAddXp={handleAddXp}
+                kbScale={kbScale}
+                onSetKbScale={setKbScale}
+                isMobileMode={isMobileMode}
+                onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
+                isRewardMode={isRewardMode}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                onMarathonCompleted={handleMarathonCompleted}
+                isCoopRoomActive={isCoopRoomActive}
+                isCoopHost={isCoopHost}
+                coopPartner={coopPartner}
+                coopSharedConfig={coopSharedConfig}
+                coopRoundTrigger={coopRoundTrigger}
+                onPublishCoopConfig={handlePublishCoopConfig}
+                onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+              />
+            )}
+
+            {currentMode === 'letter_sprint' && (
+              <LetterSprintMode
+                user={user}
+                playerName={playerName}
+                onChangePlayerName={setPlayerName}
+                soundEnabled={soundEnabled}
+                onSaveRecord={handleSaveScoreRecord}
+                onAddXp={handleAddXp}
+                kbScale={kbScale}
+                onSetKbScale={setKbScale}
+                isMobileMode={isMobileMode}
+                onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
+                isRewardMode={isRewardMode}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                onUnlockAchievement={unlockAchievement}
+                onLetterMastered={handleLetterMastered}
+                learnedAlphabetLetters={parseLearnedAlphabetLetters(questCounters.learnedAlphabetLetters)}
+                isCoopRoomActive={isCoopRoomActive}
+                isCoopHost={isCoopHost}
+                coopPartner={coopPartner}
+                coopSharedConfig={coopSharedConfig}
+                coopRoundTrigger={coopRoundTrigger}
+                onPublishCoopConfig={handlePublishCoopConfig}
+                onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+              />
+            )}
+
+            {currentMode === 'cat_chat' && (
+              <CatChatMode
+                catLevel={displayLevel}
+                soundEnabled={soundEnabled}
+                onAddXp={handleAddXp}
+                kbScale={kbScale}
+                onSetKbScale={setKbScale}
+                isMobileMode={isMobileMode}
+                onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
+                isRewardMode={isRewardMode}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                onChatSent={handleChatSent}
+                isCoopRoomActive={isCoopRoomActive}
+                coopRoomCode={coopRoomCode}
+                coopPartner={coopPartner}
+                coopChatMessages={coopChatMessages}
+                onSendCoopChatMessage={handleSendCoopChatMessage}
+                onClearCoopChatMessages={() => setCoopChatMessages([])}
+                selfPlayerId={selfPlayerId}
+              />
+            )}
+
+            {currentMode === 'global_chat' && (
+              <GlobalCoopChatMode
+                catLevel={displayLevel}
+                soundEnabled={soundEnabled}
+                onAddXp={handleAddXp}
+                kbScale={kbScale}
+                onSetKbScale={setKbScale}
+                isMobileMode={isMobileMode}
+                onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                onChatSent={handleChatSent}
+                selfPlayerId={selfPlayerId}
+                coopRoomCode={roomRole === 'player' ? coopRoomCode : null}
+                globalOnlinePlayers={globalOnlinePlayers}
+                globalChatMessages={globalChatMessages}
+                globalLobbyStatus={globalLobbyStatus}
+                onSendGlobalChatMessage={handleSendGlobalChatMessage}
+                onClearGlobalChatMessages={() => setGlobalChatMessages([])}
+                onCreateRoom={handleCreateCoopRoom}
+                onJoinRoom={handleJoinCoopRoom}
+              />
+            )}
+
+            {currentMode === 'reading' && (
+              <React.Suspense
+                fallback={
+                  <div className="w-full max-w-3xl bg-white/90 rounded-3xl border border-teal-200 p-8 text-center font-black text-teal-800 shadow-xs">
+                    Загружаем тренажёр чтения вслух... 📖
+                  </div>
+                }
+              >
+                <ReadingHubMode
+                  catLevel={displayLevel}
+                  soundEnabled={soundEnabled}
+                  onAddXp={handleAddXp}
+                  onWordCompleted={handleWordCompletedInAnyMode}
+                  onReadingTextCompleted={handleReadingTextCompleted}
+                  isRewardMode={isRewardMode}
+                  isStudyRoomActive={isStudyRoomActive}
+                  isCoopRoomActive={isCoopRoomActive}
+                  isCoopHost={isCoopHost}
+                  coopPartner={coopPartner}
+                  coopSharedConfig={coopSharedConfig}
+                  coopRoundTrigger={coopRoundTrigger}
+                  onPublishCoopConfig={handlePublishCoopConfig}
+                  onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+                  roomRole={roomRole}
+                  requestedSubMode={requestedReadingSubMode}
+                  onSubModeChange={setRequestedReadingSubMode}
+                  isFocusMode={isFocusMode}
+                  onRequestFocusMode={handleRequestFocusMode}
+                />
+              </React.Suspense>
+            )}
+          </main>
+        </div>
       </div>
 
       {/* Growth, Wardrobe and Reset Modal */}

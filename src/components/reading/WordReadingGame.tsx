@@ -4,7 +4,6 @@ import {
   MicOff,
   Volume2,
   RotateCcw,
-  ArrowRight,
   Eye,
   EyeOff,
   CheckCircle2,
@@ -77,6 +76,8 @@ interface WordReadingGameProps {
   soundEnabled: boolean;
   speechSupported: boolean;
   isStudyRoomActive?: boolean;
+  isFocusMode?: boolean;
+  onRequestFocusMode?: (active: boolean) => void;
   // Co-op props
   isCoopRoomActive?: boolean;
   isCoopHost?: boolean;
@@ -100,6 +101,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   micMode = 'click',
   soundEnabled,
   speechSupported,
+  isFocusMode = false,
+  onRequestFocusMode,
   isCoopRoomActive = false,
   isCoopHost = false,
   coopPartner = null,
@@ -843,8 +846,27 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
     }
   }, [stopMicrophone, onCatActionChange, speechSupported, startMicrophone, publishSelfReadingState]);
 
+  const handleNextWord = useCallback(() => {
+    if (isRaceFinishedRef.current) return;
+    stopMicrophone();
+    cancelReadingSpeech();
+    setEvaluation(null);
+    evaluationRef.current = null;
+    setMicError(null);
+    rewardGivenForWordIdRef.current = null;
+    onCatActionChange('idle');
+    const nextIdx = (wordIndexRef.current + 1) % Math.max(1, wordsList.length);
+    wordIndexRef.current = nextIdx;
+    setWordIndex(nextIdx);
+    const nextItem = wordsList[nextIdx] || wordsList[0];
+    publishSelfReadingState({
+      readingExpectedWord: nextItem?.word || '',
+      readingIsMicListening: false,
+    });
+  }, [stopMicrophone, onCatActionChange, wordsList, publishSelfReadingState]);
+
   // Global Hotkeys (without Alt):
-  // 1 — Speak word, 2 — Speak cat feedback, 3 — Mic (click or walkie-talkie PTT), 4 — Retry word
+  // 1 — Speak word, 2 — Speak cat feedback, 3 — Mic (click or walkie-talkie PTT), 4 — Retry word, 5 / Enter — Next word
   useEffect(() => {
     const isInputFocused = () => {
       const activeEl = document.activeElement;
@@ -864,6 +886,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       const isKey2 = e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2';
       const isKey3 = e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3';
       const isKey4 = e.code === 'Digit4' || e.code === 'Numpad4' || e.key === '4';
+      const isKey5 = e.code === 'Digit5' || e.code === 'Numpad5' || e.key === '5';
+      const isEnter = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter';
 
       if (isKey1) {
         if (e.repeat) return;
@@ -885,7 +909,13 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       } else if (isKey4) {
         if (e.repeat) return;
         e.preventDefault();
+        if (isRaceFinishedRef.current) return;
         handleRetryWord();
+      } else if (isKey5 || isEnter) {
+        if (e.repeat) return;
+        e.preventDefault();
+        if (isRaceFinishedRef.current) return;
+        handleNextWord();
       }
     };
 
@@ -918,26 +948,9 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
     handlePttStart,
     handlePttEnd,
     handleRetryWord,
+    handleNextWord,
     stopMicrophoneSoft,
   ]);
-
-  const handleNextWord = () => {
-    stopMicrophone();
-    cancelReadingSpeech();
-    setEvaluation(null);
-    evaluationRef.current = null;
-    setMicError(null);
-    rewardGivenForWordIdRef.current = null;
-    onCatActionChange('idle');
-    const nextIdx = (wordIndex + 1) % wordsList.length;
-    wordIndexRef.current = nextIdx;
-    setWordIndex(nextIdx);
-    const nextItem = wordsList[nextIdx] || wordsList[0];
-    publishSelfReadingState({
-      readingExpectedWord: nextItem?.word || '',
-      readingIsMicListening: false,
-    });
-  };
 
   const handleParentConfirmRead = () => {
     stopMicrophone();
@@ -1017,7 +1030,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   const displayedWordText = showSyllables ? currentItem.syllables : currentItem.word;
 
   return (
-    <div className="w-full flex flex-col gap-4">
+    <div data-testid="word-reading-game-panel" className="w-full flex flex-col gap-4">
       {/* Live Two-Player Co-op Race Banner */}
       <ReadingCoopRaceBanner
         isCoopRoomActive={isCoopRoomActive}
@@ -1034,7 +1047,11 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
         selfFinishedAt={raceFinishedAt}
         selfExpectedWord={currentItem?.word}
         selfIsListening={isListening}
-        onStartNewRound={() => handleHostStartWordRace()}
+        isFocusMode={isFocusMode}
+        onStartNewRound={() => {
+          onRequestFocusMode?.(true);
+          handleHostStartWordRace();
+        }}
       />
 
       {/* Top Controls Row: Difficulty + Syllables Toggle + Auto-Listen Toggle + Co-op Race Controls */}
@@ -1172,31 +1189,67 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           )}
         </div>
 
-        {/* Big Emoji */}
-        <div
-          data-testid="reading-word-emoji"
-          className="text-6xl sm:text-7xl mb-3 select-none transition-transform duration-300 hover:scale-110"
-        >
-          {currentItem.emoji}
-        </div>
-
-        {/* Big Target Word / Syllables */}
-        <div
-          data-testid="reading-target-word"
-          className="text-4xl sm:text-6xl font-black tracking-wider text-slate-900 mb-2 select-none"
-        >
-          {displayedWordText}
-        </div>
-
-        {/* Optional English Hint */}
-        {lang === 'en' && currentItem.hint && showEnglishHint && (
-          <div
-            data-testid="reading-word-hint"
-            className="text-sm sm:text-base font-bold text-indigo-600 mb-4"
+        {/* Center Eye-Level Row: Retry (4) on Left + Big Emoji & Word in Center + Next (5 / Enter) on Right */}
+        <div className="w-full flex flex-wrap justify-center items-center gap-3 sm:gap-5 my-2">
+          {/* Left: Retry (4) */}
+          <button
+            type="button"
+            data-testid="reading-retry-word-btn"
+            disabled={isRaceFinished}
+            onClick={handleRetryWord}
+            title="Сбросить попытку и перечитать это же слово (клавиша 4)"
+            className={`order-2 sm:order-1 flex items-center gap-2 px-4 py-2.5 rounded-2xl font-black text-xs sm:text-sm border transition active:scale-95 cursor-pointer disabled:opacity-40 ${
+              evaluation && evaluation.status !== 'correct'
+                ? 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-400 ring-2 ring-amber-200 shadow-xs'
+                : 'bg-teal-50/80 hover:bg-teal-100/80 text-teal-900 border-teal-200 shadow-2xs'
+            }`}
           >
-            Перевод: <span className="text-slate-800">{currentItem.hint}</span>
+            <RotateCcw className="w-4 h-4 text-teal-700 shrink-0" />
+            <span>↻ Повтор (4)</span>
+          </button>
+
+          {/* Center: Big Emoji + Target Word / Syllables + Optional English Hint */}
+          <div className="order-1 sm:order-2 flex flex-col items-center px-2 sm:px-4 min-w-[200px]">
+            <div
+              data-testid="reading-word-emoji"
+              className="text-5xl sm:text-7xl mb-2 select-none transition-transform duration-300 hover:scale-110"
+            >
+              {currentItem.emoji}
+            </div>
+
+            <div
+              data-testid="reading-target-word"
+              className="text-4xl sm:text-6xl font-black tracking-wider text-slate-900 select-none"
+            >
+              {displayedWordText}
+            </div>
+
+            {lang === 'en' && currentItem.hint && showEnglishHint && (
+              <div
+                data-testid="reading-word-hint"
+                className="text-sm sm:text-base font-bold text-indigo-600 mt-1.5"
+              >
+                Перевод: <span className="text-slate-800">{currentItem.hint}</span>
+              </div>
+            )}
           </div>
-        )}
+
+          {/* Right: Next Word (5 / Enter) */}
+          <button
+            type="button"
+            data-testid="reading-next-word-btn"
+            disabled={isRaceFinished}
+            onClick={handleNextWord}
+            title="Перейти к следующему слову (клавиша 5 или Enter)"
+            className={`order-3 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 ${
+              evaluation?.status === 'correct'
+                ? 'ring-4 ring-emerald-300 animate-pulse'
+                : ''
+            }`}
+          >
+            <span>Дальше (5 / Enter) →</span>
+          </button>
+        </div>
 
         {/* Walkie-Talkie Mode Active Badge */}
         {micMode === 'ptt' && (
@@ -1216,8 +1269,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           </div>
         )}
 
-        {/* Action Buttons: Listen Word (1) + Microphone (3) + Parent Confirm */}
-        <div className="flex items-center justify-center gap-3 flex-wrap mt-3">
+        {/* Voice Action Row: Listen Word (1) + Microphone (3) */}
+        <div className="flex items-center justify-center gap-3 flex-wrap mt-2">
           <button
             type="button"
             data-testid="listen-reading-word-btn"
@@ -1226,7 +1279,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
             className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-black text-sm border border-amber-300 transition active:scale-95 cursor-pointer"
           >
             <Volume2 className="w-5 h-5 text-amber-700" />
-            <span>🔊 Послушать слово (1)</span>
+            <span>🔊 Послушать (1)</span>
           </button>
 
           {micMode === 'ptt' ? (
@@ -1293,19 +1346,20 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
               )}
             </button>
           )}
-
-          <button
-            type="button"
-            data-testid="parent-check-word-btn"
-            disabled={isRaceFinished}
-            onClick={handleParentConfirmRead}
-            className="flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black text-xs sm:text-sm border border-emerald-300 transition active:scale-95 cursor-pointer disabled:opacity-40"
-            title="Отметить слово как прочитанное вслух вместе с родителем или учителем"
-          >
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>Прочитал(а) вслух (проверка с родителем)</span>
-          </button>
         </div>
+
+        {/* Compact Parent / Teacher Check Link Below Voice Row */}
+        <button
+          type="button"
+          data-testid="parent-check-word-btn"
+          disabled={isRaceFinished}
+          onClick={handleParentConfirmRead}
+          className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 border border-transparent hover:border-emerald-200 transition cursor-pointer disabled:opacity-40"
+          title="Отметить слово как прочитанное вслух вместе с родителем или учителем"
+        >
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+          <span>Прочитал(а) вслух (проверка с родителем)</span>
+        </button>
 
         {/* Live Listening Indicator */}
         {isListening && (
@@ -1357,11 +1411,11 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           </div>
         )}
 
-        {/* Evaluation Result Block */}
+        {/* Evaluation Result Block (only result, letter breakdown, praise & speak feedback button) */}
         {evaluation && !isRaceFinished && (
           <div
             data-testid="reading-evaluation-card"
-            className={`mt-6 w-full max-w-xl rounded-2xl p-4 sm:p-5 border-2 text-left transition-all ${
+            className={`mt-5 w-full max-w-xl rounded-2xl p-4 sm:p-5 border-2 text-left transition-all ${
               evaluation.status === 'correct'
                 ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
                 : evaluation.status === 'close'
@@ -1437,7 +1491,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
             </div>
 
             {/* Kind Russian Feedback + Speak Feedback Button (2) */}
-            <div className="flex items-start justify-between gap-3 mb-4">
+            <div className="flex items-start justify-between gap-3">
               <p
                 data-testid="reading-evaluation-feedback"
                 className="text-xs sm:text-sm font-bold leading-relaxed"
@@ -1456,45 +1510,6 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
                 <span>🔊 Озвучить (2)</span>
               </button>
             </div>
-
-            {/* Retry (4) / Next Word Buttons */}
-            <div className="flex items-center justify-end gap-2.5 flex-wrap">
-              <button
-                type="button"
-                data-testid="reading-retry-word-btn"
-                onClick={handleRetryWord}
-                title="Сбросить попытку и прочитать слово заново (клавиша 4)"
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 font-black text-xs border border-slate-300 transition cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Попробовать ещё раз (4)</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="reading-next-word-btn"
-                onClick={handleNextWord}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs shadow-2xs transition cursor-pointer"
-              >
-                <span>Следующее слово</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Quick Next Button even before evaluation */}
-        {!evaluation && !isRaceFinished && (
-          <div className="mt-5 flex items-center justify-center">
-            <button
-              type="button"
-              data-testid="reading-skip-word-btn"
-              onClick={handleNextWord}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs transition cursor-pointer"
-            >
-              <span>Пропустить и открыть следующее слово</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
         )}
       </div>

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { BookOpen, AlertTriangle } from 'lucide-react';
+import { BookOpen, AlertTriangle, GraduationCap } from 'lucide-react';
 import { CatAction, CatLevel } from '../../types';
 import { ReadingLanguage } from '../../data/readingData';
 import { isSpeechRecognitionSupported, cancelReadingSpeech } from '../../utils/readingEngine';
@@ -39,6 +39,11 @@ export interface ReadingHubModeProps {
   onReadingTextCompleted?: () => void;
   isRewardMode?: boolean;
   isStudyRoomActive?: boolean;
+  // Submode and Focus mode synchronization with AppSidebar / StudyBar / TopFocusBar
+  requestedSubMode?: ReadingSubModeId;
+  onSubModeChange?: (subMode: ReadingSubModeId) => void;
+  isFocusMode?: boolean;
+  onRequestFocusMode?: (active: boolean) => void;
   // Co-op props
   isCoopRoomActive?: boolean;
   isCoopHost?: boolean;
@@ -74,6 +79,10 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   onWordCompleted,
   onReadingTextCompleted,
   isStudyRoomActive = false,
+  requestedSubMode,
+  onSubModeChange,
+  isFocusMode = false,
+  onRequestFocusMode,
   isCoopRoomActive = false,
   isCoopHost = false,
   coopPartner = null,
@@ -84,11 +93,19 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   roomRole = 'player',
 }) => {
   const [lang, setLang] = useState<ReadingLanguage>('ru');
-  const [subMode, setSubMode] = useState<ReadingSubModeId>('words');
+  const [subMode, setSubMode] = useState<ReadingSubModeId>(requestedSubMode || 'words');
   const [catAction, setCatAction] = useState<CatAction>('idle');
   const [micMode, setMicMode] = useState<ReadingMicMode>(() => loadInitialReadingMicMode());
 
   const lastSyncedHubConfigIdRef = useRef<string>('');
+
+  // Sync when requestedSubMode prop changes from AppSidebar or Teacher remote switch
+  useEffect(() => {
+    if (requestedSubMode && requestedSubMode !== subMode) {
+      cancelReadingSpeech();
+      setSubMode(requestedSubMode);
+    }
+  }, [requestedSubMode]);
 
   const handleSelectMicMode = (nextMode: ReadingMicMode) => {
     setMicMode(nextMode);
@@ -99,7 +116,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
     }
   };
 
-  // When Guest receives coopSharedConfig with mode === 'reading', sync subMode and lang from Host
+  // When Guest/Student receives coopSharedConfig with mode === 'reading', sync subMode and lang from Host/Teacher
   useEffect(() => {
     if (!isCoopRoomActive || isCoopHost || !coopSharedConfig || coopSharedConfig.mode !== 'reading') {
       return;
@@ -111,6 +128,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
         (coopSharedConfig.readingSubMode === 'words' || coopSharedConfig.readingSubMode === 'karaoke')
       ) {
         setSubMode(coopSharedConfig.readingSubMode);
+        onSubModeChange?.(coopSharedConfig.readingSubMode);
       }
       if (
         coopSharedConfig.readingLang &&
@@ -119,7 +137,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
         setLang(coopSharedConfig.readingLang);
       }
     }
-  }, [isCoopRoomActive, isCoopHost, coopSharedConfig]);
+  }, [isCoopRoomActive, isCoopHost, coopSharedConfig, onSubModeChange]);
 
   // Cancel any active speech synthesis when leaving ReadingHubMode
   useEffect(() => {
@@ -131,6 +149,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   const handleSelectSubMode = (nextSubMode: ReadingSubModeId) => {
     cancelReadingSpeech();
     setSubMode(nextSubMode);
+    onSubModeChange?.(nextSubMode);
     if (isCoopRoomActive && isCoopHost) {
       onPublishCoopConfig?.(
         {
@@ -163,130 +182,148 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   return (
     <div
       data-testid="reading-hub-container"
-      className="w-full max-w-5xl flex flex-col gap-4 animate-fade-in"
+      className="w-full max-w-5xl flex flex-col gap-3 animate-fade-in"
     >
-      {/* Top Compact Reading Hub Bar */}
-      <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xs border border-slate-200/90 p-3 sm:p-4 flex items-center justify-between gap-3 flex-wrap">
-        {/* Left: Title + Compact Live CatAvatar */}
-        <div className="flex items-center gap-3">
-          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
+      {/* Single Compact Reading Control Row: CatAvatar + Title/Hotkeys + Submode + Mic Mode + Language */}
+      <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xs border border-slate-200/90 px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+        {/* Left: Compact Live CatAvatar + Title & Hotkeys */}
+        <div className="flex items-center gap-2.5">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
             <CatAvatar
               action={catAction}
               stage={catLevel}
-              scaleOverride={0.34}
+              scaleOverride={0.22}
             />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-teal-600 shrink-0" />
-              <h1 className="text-lg sm:text-xl font-black text-slate-800 tracking-tight">
+            <div className="flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-teal-600 shrink-0" />
+              <h1 className="text-sm sm:text-base font-black text-slate-800 tracking-tight">
                 Тренажёр чтения вслух
               </h1>
             </div>
             <p
               data-testid="reading-hotkeys-hint"
-              className="text-xs font-bold text-slate-500 mt-0.5"
+              className="text-[11px] font-bold text-slate-500 leading-tight"
             >
               {catAction === 'smart'
                 ? 'Котик внимательно слушает твой голос...'
                 : catAction === 'love' || catAction === 'dance'
                 ? 'Мур-мяу! Ты отлично читаешь вслух!'
                 : catAction === 'shake'
-                ? 'Ничего страшного, прочитай не спеша по слогам!'
-                : '1 — слово · 2 — отзыв котика · 3 — микрофон · 4 — заново'}
+                ? 'Прочитай не спеша по слогам!'
+                : '1 — слово · 2 — отзыв · 3 — микрофон · 4 — повтор · 5 / Enter — дальше'}
             </p>
           </div>
         </div>
 
-        {/* Center: Submode Switcher Tabs */}
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl">
-          {READING_SUBMODES.map((tab) => (
+        {/* Right Controls Group: Submode + Mic Mode + RU/EN in one compact line */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {/* Submode Switcher Tabs */}
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            {READING_SUBMODES.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`reading-submode-${tab.id}`}
+                onClick={() => handleSelectSubMode(tab.id)}
+                title={tab.description}
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                  subMode === tab.id
+                    ? 'bg-white text-teal-800 shadow-2xs border border-teal-200'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Microphone Mode Switcher: Click vs Walkie-Talkie (Push-to-Talk) */}
+          <div
+            data-testid="reading-mic-mode-switcher"
+            className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl"
+          >
             <button
-              key={tab.id}
               type="button"
-              data-testid={`reading-submode-${tab.id}`}
-              onClick={() => handleSelectSubMode(tab.id)}
-              title={tab.description}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
-                subMode === tab.id
+              data-testid="reading-mic-mode-click"
+              onClick={() => handleSelectMicMode('click')}
+              title="Нажми 3 (или кнопку микрофона) — микрофон слушает, нажми ещё раз — выключается"
+              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                micMode === 'click'
                   ? 'bg-white text-teal-800 shadow-2xs border border-teal-200'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              {tab.label}
+              🎙️ Клик (3)
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              data-testid="reading-mic-mode-ptt"
+              onClick={() => handleSelectMicMode('ptt')}
+              title="Режим рации: пока держишь клавишу 3 (или кнопку микрофона) — котик слушает, отпускаешь — проверяет"
+              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                micMode === 'ptt'
+                  ? 'bg-amber-100 text-amber-950 shadow-2xs border border-amber-400'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              📻 Рация (держи 3)
+            </button>
+          </div>
 
-        {/* Microphone Mode Switcher: Click vs Walkie-Talkie (Push-to-Talk) */}
-        <div
-          data-testid="reading-mic-mode-switcher"
-          className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl"
-        >
-          <button
-            type="button"
-            data-testid="reading-mic-mode-click"
-            onClick={() => handleSelectMicMode('click')}
-            title="Нажми 3 (или кнопку микрофона) — микрофон слушает, нажми ещё раз — выключается"
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
-              micMode === 'click'
-                ? 'bg-white text-teal-800 shadow-2xs border border-teal-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            🎙️ Клик (нажми 3)
-          </button>
-          <button
-            type="button"
-            data-testid="reading-mic-mode-ptt"
-            onClick={() => handleSelectMicMode('ptt')}
-            title="Режим рации: пока держишь клавишу 3 (или кнопку микрофона) — котик слушает, отпускаешь — проверяет"
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
-              micMode === 'ptt'
-                ? 'bg-amber-100 text-amber-950 shadow-2xs border border-amber-400'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            📻 Рация (держи 3)
-          </button>
-        </div>
-
-        {/* Right: Language Switcher (RU / EN) */}
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl">
-          <button
-            type="button"
-            data-testid="reading-lang-ru"
-            onClick={() => handleSelectLang('ru')}
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
-              lang === 'ru'
-                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            🇷🇺 Русский
-          </button>
-          <button
-            type="button"
-            data-testid="reading-lang-en"
-            onClick={() => handleSelectLang('en')}
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-black transition cursor-pointer whitespace-nowrap ${
-              lang === 'en'
-                ? 'bg-white text-indigo-800 shadow-2xs border border-indigo-200'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            🇬🇧 English
-          </button>
+          {/* Language Switcher (RU / EN) */}
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              data-testid="reading-lang-ru"
+              onClick={() => handleSelectLang('ru')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                lang === 'ru'
+                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              🇷🇺 RU
+            </button>
+            <button
+              type="button"
+              data-testid="reading-lang-en"
+              onClick={() => handleSelectLang('en')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                lang === 'en'
+                  ? 'bg-white text-indigo-800 shadow-2xs border border-indigo-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              🇬🇧 EN
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Teacher Study Mode Sync Hint (shown instead of competitive race banner when user is Teacher) */}
+      {isStudyRoomActive && roomRole === 'teacher' && (
+        <div
+          data-testid="reading-teacher-sync-hint"
+          className="bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-2xl px-3.5 py-2 text-xs font-bold flex items-center justify-between gap-2 flex-wrap"
+        >
+          <span className="flex items-center gap-2">
+            <GraduationCap className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>
+              👩‍🏫 <b>Режим Учителя:</b> выбранный язык, сложность, история или загруженный «📝 Свой текст» автоматически открываются на экране у ученика!
+            </span>
+          </span>
+        </div>
+      )}
 
       {/* Non-blocking Yellow Banner if Web Speech API is not supported */}
       {!speechSupported && (
         <div
           data-testid="speech-unsupported-banner"
-          className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-4 py-3 text-xs sm:text-sm font-bold flex items-center gap-3"
+          className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2.5"
         >
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
             Автоматическое распознавание голоса (Web Speech API) лучше всего работает в браузерах{' '}
             <b>Google Chrome, Microsoft Edge или Safari</b>. Вы всё равно можете полноценно заниматься:
@@ -303,6 +340,8 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
           isStudyRoomActive={isStudyRoomActive}
+          isFocusMode={isFocusMode}
+          onRequestFocusMode={onRequestFocusMode}
           isCoopRoomActive={isCoopRoomActive}
           isCoopHost={isCoopHost}
           coopPartner={coopPartner}
@@ -322,6 +361,8 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
           isStudyRoomActive={isStudyRoomActive}
+          isFocusMode={isFocusMode}
+          onRequestFocusMode={onRequestFocusMode}
           isCoopRoomActive={isCoopRoomActive}
           isCoopHost={isCoopHost}
           coopPartner={coopPartner}

@@ -82,15 +82,16 @@ test('WORD_DATABASE has coherent 3-word phrases in every category and generateMa
   }
 });
 
-test('getDailyQuestsForDate returns 6 quick 5-minute daily quests and rotates by date', () => {
+test('getDailyQuestsForDate returns 7 quick 5-minute daily quests (including daily_reading_10) and rotates by date', () => {
   const day1 = getDailyQuestsForDate('2026-11-15');
   const day2 = getDailyQuestsForDate('2026-11-16');
-  assert.equal(day1.length, 6);
-  assert.equal(day2.length, 6);
-  // Core daily quests are always included
+  assert.equal(day1.length, 7);
+  assert.equal(day2.length, 7);
+  // Core daily quests and reading daily quest are always included
   assert.ok(day1.some(q => q.id === 'daily_sprint_10'));
   assert.ok(day1.some(q => q.id === 'daily_sniper_92'));
   assert.ok(day1.some(q => q.id === 'daily_care_70'));
+  assert.ok(day1.some(q => q.id === 'daily_reading_10'));
 });
 
 test('RUSSIAN_ALPHABET has all 33 letters and getNextCustomSprintLetter cycles selected letters (e.g. А, О, Д)', () => {
@@ -120,10 +121,10 @@ test('RUSSIAN_ALPHABET has all 33 letters and getNextCustomSprintLetter cycles s
   assert.equal(step3.nextIndex, 1);
 });
 
-test('LONG_TERM_QUEST_TEMPLATES includes lt_alphabet_10 and lt_alphabet_all quests and tracks alphabet progress', () => {
-  assert.equal(LONG_TERM_QUEST_TEMPLATES.length, 32);
+test('LONG_TERM_QUEST_TEMPLATES includes alphabet and reading quests and tracks progress accurately', () => {
+  assert.equal(LONG_TERM_QUEST_TEMPLATES.length, 36);
   const uniqueIds = new Set(LONG_TERM_QUEST_TEMPLATES.map(q => q.id));
-  assert.equal(uniqueIds.size, 32);
+  assert.equal(uniqueIds.size, 36);
 
   let learned = '';
   for (const l of ['А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ё', 'Ж', 'З', 'И']) {
@@ -137,6 +138,9 @@ test('LONG_TERM_QUEST_TEMPLATES includes lt_alphabet_10 and lt_alphabet_all ques
   const counters = createInitialQuestCounters('2026-11-15');
   counters.dailyWords = 10;
   counters.totalWords = 60;
+  counters.dailyReadingWords = 10;
+  counters.totalReadingWords = 30;
+  counters.totalReadingTexts = 3;
   counters.learnedAlphabetLetters = learned;
 
   const list = evaluateAllQuests({
@@ -148,11 +152,29 @@ test('LONG_TERM_QUEST_TEMPLATES includes lt_alphabet_10 and lt_alphabet_all ques
     claimedIds: ['lt_words_50']
   });
 
-  assert.equal(list.length, 38);
+  assert.equal(list.length, 43);
   const alpha10 = list.find(q => q.id === 'lt_alphabet_10');
   assert.ok(alpha10);
   assert.equal(alpha10.isUnlocked, true);
   assert.equal(alpha10.currentProgress, 10);
+
+  // Verify reading quests unlock accurately
+  const dailyRead = list.find(q => q.id === 'daily_reading_10_2026-11-15');
+  assert.ok(dailyRead);
+  assert.equal(dailyRead.isUnlocked, true);
+
+  const read25 = list.find(q => q.id === 'lt_reading_words_25');
+  assert.ok(read25);
+  assert.equal(read25.isUnlocked, true);
+
+  const read100 = list.find(q => q.id === 'lt_reading_words_100');
+  assert.ok(read100);
+  assert.equal(read100.isUnlocked, false);
+  assert.equal(read100.currentProgress, 30);
+
+  const readTexts3 = list.find(q => q.id === 'lt_reading_texts_3');
+  assert.ok(readTexts3);
+  assert.equal(readTexts3.isUnlocked, true);
 
   const alphaAll = list.find(q => q.id === 'lt_alphabet_all');
   assert.ok(alphaAll);

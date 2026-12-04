@@ -34,6 +34,7 @@ import { CatAction } from '../../types';
 
 interface WordReadingGameProps {
   lang: ReadingLanguage;
+  micMode?: 'click' | 'ptt';
   soundEnabled: boolean;
   speechSupported: boolean;
   isStudyRoomActive?: boolean;
@@ -48,9 +49,9 @@ interface WordReadingGameProps {
 
 export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   lang,
+  micMode = 'click',
   soundEnabled,
   speechSupported,
-  isStudyRoomActive = false,
   onAddXp,
   onWordCompleted,
   onCatActionChange,
@@ -62,6 +63,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
 
   const [wordIndex, setWordIndex] = useState<number>(0);
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [isPttHolding, setIsPttHolding] = useState<boolean>(false);
   const [liveInterimText, setLiveInterimText] = useState<string>('');
   const [micError, setMicError] = useState<string | null>(null);
   const [evaluation, setEvaluation] = useState<WordEvaluationResult | null>(null);
@@ -82,6 +84,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   currentItemRef.current = currentItem;
   const langRef = useRef<ReadingLanguage>(lang);
   langRef.current = lang;
+  const micModeRef = useRef<'click' | 'ptt'>(micMode);
+  micModeRef.current = micMode;
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const autoListenRef = useRef<boolean>(autoListen);
@@ -90,6 +94,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   evaluationRef.current = evaluation;
   const isListeningRef = useRef<boolean>(isListening);
   isListeningRef.current = isListening;
+  const isPttHoldingRef = useRef<boolean>(false);
 
   const stopMicrophone = useCallback(() => {
     if (autoNextTimeoutRef.current) {
@@ -100,10 +105,33 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       recognitionRef.current.abort();
       recognitionRef.current = null;
     }
+    isPttHoldingRef.current = false;
+    setIsPttHolding(false);
     setIsListening(false);
     isListeningRef.current = false;
     setLiveInterimText('');
   }, []);
+
+  /**
+   * Soft stop for Walkie-Talkie (Push-to-Talk) release:
+   * calls controller.stop() instead of abort() so the browser finalizes
+   * and evaluates the spoken audio when the user releases key 3 or the button.
+   */
+  const stopMicrophoneSoft = useCallback(() => {
+    isPttHoldingRef.current = false;
+    setIsPttHolding(false);
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+    } else {
+      setIsListening(false);
+      isListeningRef.current = false;
+    }
+  }, []);
+
+  // Stop microphone if micMode switches
+  useEffect(() => {
+    stopMicrophone();
+  }, [micMode, stopMicrophone]);
 
   // Cleanly stop recognition on unmount, language switch, or difficulty change
   useEffect(() => {
@@ -133,6 +161,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       );
       setEvaluation(result);
       evaluationRef.current = result;
+      isPttHoldingRef.current = false;
+      setIsPttHolding(false);
       setIsListening(false);
       isListeningRef.current = false;
       setLiveInterimText('');
@@ -155,7 +185,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           });
         }
 
-        if (autoListenRef.current && speechSupported) {
+        if (autoListenRef.current && speechSupported && micModeRef.current === 'click') {
           if (autoNextTimeoutRef.current) clearTimeout(autoNextTimeoutRef.current);
           autoNextTimeoutRef.current = setTimeout(() => {
             setEvaluation(null);
@@ -231,6 +261,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
         handleEvaluateTranscripts(alternatives);
       },
       onError: (friendlyMessage) => {
+        isPttHoldingRef.current = false;
+        setIsPttHolding(false);
         setIsListening(false);
         isListeningRef.current = false;
         setLiveInterimText('');
@@ -238,6 +270,8 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
         onCatActionChange('idle');
       },
       onEnd: () => {
+        isPttHoldingRef.current = false;
+        setIsPttHolding(false);
         setIsListening(false);
         isListeningRef.current = false;
         if (!resolvedFinal && latestInterimList.length > 0) {
@@ -263,6 +297,18 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       startMicrophone();
     }
   }, [stopMicrophone, onCatActionChange, startMicrophone]);
+
+  const handlePttStart = useCallback(() => {
+    if (isPttHoldingRef.current || isListeningRef.current) return;
+    isPttHoldingRef.current = true;
+    setIsPttHolding(true);
+    startMicrophone();
+  }, [startMicrophone]);
+
+  const handlePttEnd = useCallback(() => {
+    if (!isPttHoldingRef.current && !isListeningRef.current) return;
+    stopMicrophoneSoft();
+  }, [stopMicrophoneSoft]);
 
   const handleSpeakWord = useCallback(() => {
     if (isListeningRef.current) {
@@ -290,35 +336,94 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
     }
   }, [stopMicrophone, onCatActionChange]);
 
-  // Global Hotkeys: Alt + 1 (speak word), Alt + 2 (speak cat feedback), Alt + 3 (toggle mic unless Study room active)
+  const handleRetryWord = useCallback(() => {
+    stopMicrophone();
+    cancelReadingSpeech();
+    setEvaluation(null);
+    evaluationRef.current = null;
+    setMicError(null);
+    onCatActionChange('idle');
+    if (speechSupported && micModeRef.current === 'click') {
+      startMicrophone();
+    }
+  }, [stopMicrophone, onCatActionChange, speechSupported, startMicrophone]);
+
+  // Global Hotkeys (without Alt):
+  // 1 — Speak word, 2 — Speak cat feedback, 3 — Mic (click or walkie-talkie PTT), 4 — Retry word
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey) return;
+    const isInputFocused = () => {
       const activeEl = document.activeElement;
-      if (
+      return (
         activeEl instanceof HTMLElement &&
         (activeEl.tagName === 'INPUT' ||
           activeEl.tagName === 'TEXTAREA' ||
           activeEl.isContentEditable)
-      ) {
-        return;
-      }
+      );
+    };
 
-      if (e.code === 'Digit1' || e.key === '1') {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (isInputFocused()) return;
+
+      const isKey1 = e.code === 'Digit1' || e.code === 'Numpad1' || e.key === '1';
+      const isKey2 = e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2';
+      const isKey3 = e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3';
+      const isKey4 = e.code === 'Digit4' || e.code === 'Numpad4' || e.key === '4';
+
+      if (isKey1) {
+        if (e.repeat) return;
         e.preventDefault();
         handleSpeakWord();
-      } else if (e.code === 'Digit2' || e.key === '2') {
+      } else if (isKey2) {
+        if (e.repeat) return;
         e.preventDefault();
         handleSpeakCatFeedback();
-      } else if ((e.code === 'Digit3' || e.key === '3') && !isStudyRoomActive) {
+      } else if (isKey3) {
+        if (e.repeat) return;
         e.preventDefault();
-        handleToggleMicClick();
+        if (micModeRef.current === 'ptt') {
+          handlePttStart();
+        } else {
+          handleToggleMicClick();
+        }
+      } else if (isKey4) {
+        if (e.repeat) return;
+        e.preventDefault();
+        handleRetryWord();
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const isKey3 = e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3';
+      if (isKey3 && micModeRef.current === 'ptt') {
+        e.preventDefault();
+        handlePttEnd();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (micModeRef.current === 'ptt' && (isPttHoldingRef.current || isListeningRef.current)) {
+        stopMicrophoneSoft();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSpeakWord, handleSpeakCatFeedback, handleToggleMicClick, isStudyRoomActive]);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [
+    handleSpeakWord,
+    handleSpeakCatFeedback,
+    handleToggleMicClick,
+    handlePttStart,
+    handlePttEnd,
+    handleRetryWord,
+    stopMicrophoneSoft,
+  ]);
 
   const handleNextWord = () => {
     stopMicrophone();
@@ -329,16 +434,6 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
     rewardGivenForWordIdRef.current = null;
     onCatActionChange('idle');
     setWordIndex((prev) => (prev + 1) % wordsList.length);
-  };
-
-  const handleRetryWord = () => {
-    stopMicrophone();
-    setEvaluation(null);
-    evaluationRef.current = null;
-    setMicError(null);
-    if (speechSupported) {
-      startMicrophone();
-    }
   };
 
   const handleParentConfirmRead = () => {
@@ -471,50 +566,99 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           </div>
         )}
 
-        {/* Action Buttons: Listen Word (Alt + 1) + Microphone (Alt + 3) + Parent Confirm */}
+        {/* Walkie-Talkie Mode Active Badge */}
+        {micMode === 'ptt' && (
+          <div
+            data-testid="reading-ptt-badge"
+            className={`mt-2 mb-1 px-4 py-1.5 rounded-xl text-xs font-black border flex items-center gap-2 transition ${
+              isListening || isPttHolding
+                ? 'bg-rose-100 text-rose-900 border-rose-400 animate-pulse'
+                : 'bg-amber-50 text-amber-950 border-amber-300'
+            }`}
+          >
+            <span>
+              {isListening || isPttHolding
+                ? '🔴 В эфире — говори слово вслух, отпусти [3] для проверки!'
+                : '📻 Режим рации: зажми [3] и читай, отпусти — проверка'}
+            </span>
+          </div>
+        )}
+
+        {/* Action Buttons: Listen Word (1) + Microphone (3) + Parent Confirm */}
         <div className="flex items-center justify-center gap-3 flex-wrap mt-3">
           <button
             type="button"
             data-testid="listen-reading-word-btn"
             onClick={handleSpeakWord}
-            title="Озвучить текущее слово (Alt + 1)"
+            title="Озвучить текущее слово (клавиша 1)"
             className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-black text-sm border border-amber-300 transition active:scale-95 cursor-pointer"
           >
             <Volume2 className="w-5 h-5 text-amber-700" />
-            <span>🔊 Послушать слово (Alt + 1)</span>
+            <span>🔊 Послушать слово (1)</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="reading-mic-btn"
-            onClick={handleToggleMicClick}
-            title={
-              isStudyRoomActive
-                ? 'Нажми, чтобы включить или выключить микрофон чтения'
-                : 'Включить или выключить микрофон чтения (Alt + 3)'
-            }
-            className={`flex items-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-md transition transform active:scale-95 cursor-pointer ${
-              isListening
-                ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300 animate-pulse'
-                : 'bg-teal-600 hover:bg-teal-700 text-white'
-            }`}
-          >
-            {isListening ? (
-              <>
-                <MicOff className="w-5 h-5" />
-                <span>
-                  Слушаю... {isStudyRoomActive ? '(остановить)' : '(Alt + 3 — стоп)'}
-                </span>
-              </>
-            ) : (
-              <>
-                <Mic className="w-5 h-5" />
-                <span>
-                  Нажми и прочитай слово {isStudyRoomActive ? '' : '(Alt + 3)'}
-                </span>
-              </>
-            )}
-          </button>
+          {micMode === 'ptt' ? (
+            <button
+              type="button"
+              data-testid="reading-mic-btn"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                handlePttStart();
+              }}
+              onPointerUp={(e) => {
+                e.preventDefault();
+                handlePttEnd();
+              }}
+              onPointerLeave={() => {
+                if (isPttHoldingRef.current) handlePttEnd();
+              }}
+              onPointerCancel={() => {
+                if (isPttHoldingRef.current) handlePttEnd();
+              }}
+              title="Режим рации: зажми и удерживай кнопку (или клавишу 3), пока читаешь слово"
+              className={`flex items-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-md transition transform active:scale-95 cursor-pointer touch-none select-none ${
+                isListening || isPttHolding
+                  ? 'bg-rose-600 text-white ring-4 ring-rose-300 animate-pulse'
+                  : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+              }`}
+            >
+              {isListening || isPttHolding ? (
+                <>
+                  <Mic className="w-5 h-5 animate-bounce" />
+                  <span>🔴 В эфире — говори...</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-5 h-5" />
+                  <span>📻 Зажми и читай слово (держи 3)</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="reading-mic-btn"
+              onClick={handleToggleMicClick}
+              title="Включить или выключить микрофон чтения (клавиша 3)"
+              className={`flex items-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-md transition transform active:scale-95 cursor-pointer ${
+                isListening
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300 animate-pulse'
+                  : 'bg-teal-600 hover:bg-teal-700 text-white'
+              }`}
+            >
+              {isListening ? (
+                <>
+                  <MicOff className="w-5 h-5" />
+                  <span>Слушаю... (3 — стоп)</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-5 h-5" />
+                  <span>Нажми и прочитай слово (3)</span>
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -631,7 +775,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
               </div>
             </div>
 
-            {/* Kind Russian Feedback + Speak Feedback Button (Alt + 2) */}
+            {/* Kind Russian Feedback + Speak Feedback Button (2) */}
             <div className="flex items-start justify-between gap-3 mb-4">
               <p
                 data-testid="reading-evaluation-feedback"
@@ -644,24 +788,25 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
                 type="button"
                 data-testid="reading-speak-feedback-btn"
                 onClick={handleSpeakCatFeedback}
-                title="Озвучить отзыв и подсказку котика (Alt + 2)"
+                title="Озвучить отзыв и подсказку котика (клавиша 2)"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 font-black text-xs border border-slate-300 shadow-2xs transition active:scale-95 shrink-0 cursor-pointer whitespace-nowrap"
               >
                 <Volume2 className="w-4 h-4 text-teal-600" />
-                <span>🔊 Озвучить (Alt + 2)</span>
+                <span>🔊 Озвучить (2)</span>
               </button>
             </div>
 
-            {/* Retry / Next Word Buttons */}
+            {/* Retry (4) / Next Word Buttons */}
             <div className="flex items-center justify-end gap-2.5 flex-wrap">
               <button
                 type="button"
                 data-testid="reading-retry-word-btn"
                 onClick={handleRetryWord}
+                title="Сбросить попытку и прочитать слово заново (клавиша 4)"
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 font-black text-xs border border-slate-300 transition cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Попробовать ещё раз</span>
+                <span>Попробовать ещё раз (4)</span>
               </button>
 
               <button

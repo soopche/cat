@@ -85,6 +85,10 @@ export interface QuestProgressCounters {
   learnedAlphabetLetters?: string;
   rewardGoalWords?: number;
   rewardGoalCelebrated?: number;
+  rewardWordsOffset?: number;
+  dailyReadingWords?: number;
+  totalReadingWords?: number;
+  totalReadingTexts?: number;
 }
 
 export interface TypingResult {

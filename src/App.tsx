@@ -226,6 +226,10 @@ function loadInitialLocalSave(): InitialLocalSave {
       learnedAlphabetLetters: typeof savedCounters.learnedAlphabetLetters === 'string' ? savedCounters.learnedAlphabetLetters : '',
       rewardGoalWords: sanitizeRewardGoalWords(savedCounters.rewardGoalWords),
       rewardGoalCelebrated: isSameCounterDay ? Number(savedCounters.rewardGoalCelebrated || 0) : 0,
+      rewardWordsOffset: isSameCounterDay ? Number(savedCounters.rewardWordsOffset || 0) : 0,
+      dailyReadingWords: isSameCounterDay ? Number(savedCounters.dailyReadingWords || 0) : 0,
+      totalReadingWords: Number(savedCounters.totalReadingWords || 0),
+      totalReadingTexts: Number(savedCounters.totalReadingTexts || 0),
     };
 
     // Check if user entered today or on a different day:
@@ -316,16 +320,17 @@ export default function App() {
   );
   const [rewardGoalCelebrationBanner, setRewardGoalCelebrationBanner] = useState<string | null>(null);
 
-  const sessionWordCount = questCounters.dailyWords;
+  const rewardWordsOffset = Number(questCounters.rewardWordsOffset || 0);
+  const sessionWordCount = Math.max(0, questCounters.dailyWords - rewardWordsOffset);
   const rewardGoalWords = sanitizeRewardGoalWords(questCounters.rewardGoalWords);
   const rewardGoalInfo = useMemo(
     () =>
       evaluateDailyRewardGoal({
-        dailyWords: questCounters.dailyWords,
+        dailyWords: sessionWordCount,
         goalWords: questCounters.rewardGoalWords,
         alreadyCelebrated: Boolean(questCounters.rewardGoalCelebrated),
       }),
-    [questCounters.dailyWords, questCounters.rewardGoalWords, questCounters.rewardGoalCelebrated]
+    [sessionWordCount, questCounters.rewardGoalWords, questCounters.rewardGoalCelebrated]
   );
 
   // Lazy MQTT Co-op & Study Multiplayer State (100% idle until user clicks "Кооператив" or "Учёба")
@@ -341,7 +346,9 @@ export default function App() {
   const [coopSharedConfig, setCoopSharedConfig] = useState<CoopGameConfig | null>(null);
   const [coopRoundTrigger, setCoopRoundTrigger] = useState<number>(0);
   const [coopChatMessages, setCoopChatMessages] = useState<CoopChatMessageItem[]>([]);
-  const [coopSessionWords, setCoopSessionWords] = useState<number>(initialSave.questCounters.dailyWords);
+  const [coopSessionWords, setCoopSessionWords] = useState<number>(() =>
+    Math.max(0, initialSave.questCounters.dailyWords - Number(initialSave.questCounters.rewardWordsOffset || 0))
+  );
   const [coopSessionRewardSec, setCoopSessionRewardSec] = useState<number>(initialSave.rewardSeconds);
   const [recentCompletedWords, setRecentCompletedWords] = useState<string[]>([]);
   const [isMicTalking, setIsMicTalking] = useState<boolean>(false);
@@ -546,6 +553,22 @@ export default function App() {
             rewardGoalCelebrated: Math.max(
               Number(snap.questCounters.rewardGoalCelebrated || 0),
               cloudSameDay ? Number(cc.rewardGoalCelebrated || 0) : 0
+            ),
+            rewardWordsOffset: Math.max(
+              Number(snap.questCounters.rewardWordsOffset || 0),
+              cloudSameDay ? Number(cc.rewardWordsOffset || 0) : 0
+            ),
+            dailyReadingWords: Math.max(
+              Number(snap.questCounters.dailyReadingWords || 0),
+              cloudSameDay ? Number(cc.dailyReadingWords || 0) : 0
+            ),
+            totalReadingWords: Math.max(
+              Number(snap.questCounters.totalReadingWords || 0),
+              Number(cc.totalReadingWords || 0)
+            ),
+            totalReadingTexts: Math.max(
+              Number(snap.questCounters.totalReadingTexts || 0),
+              Number(cc.totalReadingTexts || 0)
             ),
           };
 
@@ -903,11 +926,14 @@ export default function App() {
       const isMath = act === 'math' || cat === 'MATH';
       const isSport = act === 'sport' || cat === 'SPORT';
       const isBrainOrSport = isRiddle || isMath || isSport;
+      const isReading = cat === 'READING' || act === 'reading';
 
       const nextDailyWords = (sameDay ? prev.dailyWords : 0) + wordsCount;
+      const prevOffset = sameDay ? Number(prev.rewardWordsOffset || 0) : 0;
+      const nextRewardWords = Math.max(0, nextDailyWords - prevOffset);
       const goalTarget = sanitizeRewardGoalWords(prev.rewardGoalWords);
       const prevCelebrated = sameDay ? Number(prev.rewardGoalCelebrated || 0) : 0;
-      const justReachedDailyGoal = nextDailyWords >= goalTarget && prevCelebrated === 0;
+      const justReachedDailyGoal = nextRewardWords >= goalTarget && prevCelebrated === 0;
 
       if (justReachedDailyGoal) {
         const praiseText = `Молодец! Ты напечатал ${goalTarget} слов! Можешь отдыхать!`;
@@ -932,6 +958,7 @@ export default function App() {
         dailySpeedTexts: sameDay ? prev.dailySpeedTexts : 0,
         dailySprintLetters: sameDay ? prev.dailySprintLetters : 0,
         dailyChatMessages: sameDay ? prev.dailyChatMessages : 0,
+        dailyReadingWords: (sameDay ? Number(prev.dailyReadingWords || 0) : 0) + (isReading ? wordsCount : 0),
         totalWords: prev.totalWords + wordsCount,
         totalRiddles: prev.totalRiddles + (isRiddle ? 1 : 0),
         totalMath: prev.totalMath + (isMath ? 1 : 0),
@@ -940,8 +967,11 @@ export default function App() {
         totalWashings: prev.totalWashings + (isClean ? 1 : 0),
         totalSleeps: prev.totalSleeps + (isSleep ? 1 : 0),
         totalPlays: prev.totalPlays + (isPlay ? 1 : 0),
+        totalReadingWords: Number(prev.totalReadingWords || 0) + (isReading ? wordsCount : 0),
+        totalReadingTexts: Number(prev.totalReadingTexts || 0),
         rewardGoalWords: goalTarget,
         rewardGoalCelebrated: justReachedDailyGoal ? 1 : prevCelebrated,
+        rewardWordsOffset: prevOffset,
       };
     });
 
@@ -1063,7 +1093,7 @@ export default function App() {
         role: roomRole,
         catLevel: level,
         xp,
-        dailyWordsTyped: questCounters.dailyWords,
+        dailyWordsTyped: sessionWordCount,
         rewardGoalWords: sanitizeRewardGoalWords(questCounters.rewardGoalWords),
         totalWordsTyped: questCounters.totalWords,
         completedQuestsCount,
@@ -1079,7 +1109,7 @@ export default function App() {
     roomRole,
     level,
     xp,
-    questCounters.dailyWords,
+    sessionWordCount,
     questCounters.rewardGoalWords,
     questCounters.totalWords,
     questCounters.learnedAlphabetLetters,
@@ -1091,7 +1121,8 @@ export default function App() {
     const cleanGoal = sanitizeRewardGoalWords(nextGoal);
     setCustomGoalInput(String(cleanGoal));
     setQuestCounters(prev => {
-      const alreadyReached = prev.dailyWords >= cleanGoal;
+      const activeRewardWords = Math.max(0, prev.dailyWords - Number(prev.rewardWordsOffset || 0));
+      const alreadyReached = activeRewardWords >= cleanGoal;
       return {
         ...prev,
         rewardGoalWords: cleanGoal,
@@ -1203,7 +1234,7 @@ export default function App() {
       rewardSecondsTotal: isRewardMode ? rewardSeconds : coopSessionRewardSec,
       catLevel: level,
       xp,
-      dailyWordsTyped: questCounters.dailyWords,
+      dailyWordsTyped: sessionWordCount,
       rewardGoalWords: sanitizeRewardGoalWords(questCounters.rewardGoalWords),
       totalWordsTyped: questCounters.totalWords,
       completedQuestsCount,
@@ -1333,7 +1364,7 @@ export default function App() {
     rewardSeconds,
     coopSessionRewardSec,
     questCounters.learnedAlphabetLetters,
-    questCounters.dailyWords,
+    sessionWordCount,
     questCounters.rewardGoalWords,
     questCounters.totalWords,
     achievements,
@@ -1699,6 +1730,31 @@ export default function App() {
     }
   }, [applyRewardGoalWordsLocally, selfPlayerId, user]);
 
+  const handleReadingTextCompleted = useCallback(() => {
+    const todayStr = getTodayLocalDateString();
+    setQuestCounters(prev => ({
+      ...prev,
+      dailyDate: todayStr,
+      totalReadingTexts: Number(prev.totalReadingTexts || 0) + 1,
+    }));
+  }, []);
+
+  const handleResetRewardWords = useCallback(() => {
+    setQuestCounters(prev => ({
+      ...prev,
+      rewardWordsOffset: prev.dailyWords,
+      rewardGoalCelebrated: 0,
+    }));
+    setRewardGoalCelebrationBanner(null);
+    setCoopSessionWords(0);
+    if (roomManagerRef.current) {
+      roomManagerRef.current.updateSelfState({
+        sessionWordsTotal: 0,
+        dailyWordsTyped: 0,
+      });
+    }
+  }, []);
+
   const handleToggleRewardWorkout = () => {
     setCustomGoalInput(String(rewardGoalWords));
     setIsRewardTimerActive(prev => !prev);
@@ -1781,12 +1837,23 @@ export default function App() {
                 <span className="text-xs sm:text-sm font-black text-amber-300 uppercase tracking-wide">
                   🎯 Цель слов на сегодняшнюю тренировку:
                 </span>
-                <span
-                  data-testid="reward-modal-words-counter"
-                  className="text-base sm:text-lg font-mono font-black bg-amber-400/20 text-amber-300 px-3 py-0.5 rounded-xl border border-amber-400/40"
-                >
-                  {sessionWordCount} / {rewardGoalWords} слов
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    data-testid="reward-modal-words-counter"
+                    className="text-base sm:text-lg font-mono font-black bg-amber-400/20 text-amber-300 px-3 py-0.5 rounded-xl border border-amber-400/40"
+                  >
+                    {sessionWordCount} / {rewardGoalWords} слов
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="reset-reward-words-btn"
+                    onClick={handleResetRewardWords}
+                    title="Обнулить счётчик слов в награде для новой тренировки сегодня"
+                    className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-400/30 text-xs font-black transition cursor-pointer"
+                  >
+                    🔄 Сбросить слова
+                  </button>
+                </div>
               </div>
 
               {/* Progress Bar */}
@@ -2337,6 +2404,7 @@ export default function App() {
                 soundEnabled={soundEnabled}
                 onAddXp={handleAddXp}
                 onWordCompleted={handleWordCompletedInAnyMode}
+                onReadingTextCompleted={handleReadingTextCompleted}
                 isRewardMode={isRewardMode}
                 isStudyRoomActive={isStudyRoomActive}
               />

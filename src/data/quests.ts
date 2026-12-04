@@ -96,6 +96,10 @@ export function createInitialQuestCounters(todayStr: string): QuestProgressCount
     learnedAlphabetLetters: '',
     rewardGoalWords: 200,
     rewardGoalCelebrated: 0,
+    rewardWordsOffset: 0,
+    dailyReadingWords: 0,
+    totalReadingWords: 0,
+    totalReadingTexts: 0,
   };
 }
 
@@ -281,13 +285,24 @@ export const DAILY_QUEST_POOL: QuestTemplate[] = [
     targetProgress: 20,
     getProgress: ({ counters }) => Math.min(20, counters.dailyWords),
   },
+  {
+    id: 'daily_reading_10',
+    title: 'Читатель дня',
+    description: 'Прочитай вслух 10 слов в режиме «Чтение»',
+    icon: '🗣️',
+    xpReward: 50,
+    category: 'daily',
+    targetProgress: 10,
+    getProgress: ({ counters }) => Math.min(10, Number(counters.dailyReadingWords || 0)),
+  },
 ];
 
-// Deterministic selection of 6 daily quests for a given YYYY-MM-DD date string
-// Always keeps the 4 core beloved daily quests + 2 rotating daily quests so it feels fresh every day!
+// Deterministic selection of 7 daily quests for a given YYYY-MM-DD date string
+// Always keeps the 4 core typing daily quests + "Читатель дня" + 2 rotating daily quests!
 export function getDailyQuestsForDate(dateStr: string): QuestTemplate[] {
   const coreFour = DAILY_QUEST_POOL.slice(0, 4); // Разминка лапок, Заботливый хозяин, Буквенный следопыт, Снайпер клавиатуры
-  const rotatingPool = DAILY_QUEST_POOL.slice(4);
+  const readingDaily = DAILY_QUEST_POOL.find(q => q.id === 'daily_reading_10')!;
+  const rotatingPool = DAILY_QUEST_POOL.slice(4).filter(q => q.id !== 'daily_reading_10');
   let hash = 0;
   for (let i = 0; i < dateStr.length; i++) {
     hash = (hash * 31 + dateStr.charCodeAt(i)) >>> 0;
@@ -297,7 +312,7 @@ export function getDailyQuestsForDate(dateStr: string): QuestTemplate[] {
     ? (idx1 + 1) % rotatingPool.length
     : (hash + 2) % rotatingPool.length;
 
-  return [...coreFour, rotatingPool[idx1], rotatingPool[idx2]];
+  return [...coreFour, readingDaily, rotatingPool[idx1], rotatingPool[idx2]];
 }
 
 // Long-term challenging quests (включая изучение 10 букв алфавита и всего алфавита)
@@ -632,6 +647,46 @@ export const LONG_TERM_QUEST_TEMPLATES: QuestTemplate[] = [
     category: 'longterm',
     targetProgress: 30000,
     getProgress: ({ xp }) => Math.min(30000, xp),
+  },
+  {
+    id: 'lt_reading_words_25',
+    title: 'Первые слова вслух',
+    description: 'Прочитай вслух 25 слов в режиме «Чтение» (на русском или английском)',
+    icon: '🗣️',
+    xpReward: 120,
+    category: 'longterm',
+    targetProgress: 25,
+    getProgress: ({ counters }) => Math.min(25, Number(counters.totalReadingWords || 0)),
+  },
+  {
+    id: 'lt_reading_words_100',
+    title: 'Юный чтец',
+    description: 'Прочитай вслух 100 слов в режиме «Чтение»',
+    icon: '📖',
+    xpReward: 250,
+    category: 'longterm',
+    targetProgress: 100,
+    getProgress: ({ counters }) => Math.min(100, Number(counters.totalReadingWords || 0)),
+  },
+  {
+    id: 'lt_reading_words_300',
+    title: 'Мастер чтения',
+    description: 'Прочитай вслух 300 слов в режиме «Чтение»',
+    icon: '🎙️',
+    xpReward: 450,
+    category: 'longterm',
+    targetProgress: 300,
+    getProgress: ({ counters }) => Math.min(300, Number(counters.totalReadingWords || 0)),
+  },
+  {
+    id: 'lt_reading_texts_3',
+    title: 'Герой сказок',
+    description: 'Прочитай до конца 3 истории в режиме «Караоке-чтение»',
+    icon: '🧚',
+    xpReward: 200,
+    category: 'longterm',
+    targetProgress: 3,
+    getProgress: ({ counters }) => Math.min(3, Number(counters.totalReadingTexts || 0)),
   },
 ];
 

@@ -38,6 +38,7 @@ import { CatAction } from '../../types';
 
 interface KaraokeReadingGameProps {
   lang: ReadingLanguage;
+  micMode?: 'click' | 'ptt';
   soundEnabled: boolean;
   speechSupported: boolean;
   isStudyRoomActive?: boolean;
@@ -47,6 +48,7 @@ interface KaraokeReadingGameProps {
     charLength?: number,
     meta?: { category?: string; activityType?: string; completedWord?: string }
   ) => void;
+  onReadingTextCompleted?: () => void;
   onCatActionChange: (action: CatAction) => void;
 }
 
@@ -93,11 +95,12 @@ function saveStoredCustomStory(lang: ReadingLanguage, story: StoredCustomStory |
 
 export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   lang,
+  micMode = 'click',
   soundEnabled,
   speechSupported,
-  isStudyRoomActive = false,
   onAddXp,
   onWordCompleted,
+  onReadingTextCompleted,
   onCatActionChange,
 }) => {
   const stories: ReadingStoryItem[] = useMemo(() => READING_TEXTS[lang], [lang]);
@@ -138,6 +141,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [wordStatuses, setWordStatuses] = useState<Record<number, 'matched' | 'skipped'>>({});
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [isPttHolding, setIsPttHolding] = useState<boolean>(false);
   const [heardWordsPreview, setHeardWordsPreview] = useState<string[]>([]);
   const [micError, setMicError] = useState<string | null>(null);
   const [isFinished, setIsFinished] = useState<boolean>(false);
@@ -150,10 +154,13 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
   tokensRef.current = tokens;
   const langRef = useRef<ReadingLanguage>(lang);
   langRef.current = lang;
+  const micModeRef = useRef<'click' | 'ptt'>(micMode);
+  micModeRef.current = micMode;
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const isListeningRef = useRef<boolean>(isListening);
   isListeningRef.current = isListening;
+  const isPttHoldingRef = useRef<boolean>(false);
   const isFinishedRef = useRef<boolean>(isFinished);
   isFinishedRef.current = isFinished;
   const recognitionRef = useRef<SpeechRecognitionController | null>(null);
@@ -163,6 +170,8 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
 
   const stopKaraokeMic = useCallback(() => {
     keepListeningRef.current = false;
+    isPttHoldingRef.current = false;
+    setIsPttHolding(false);
     if (recognitionRef.current) {
       recognitionRef.current.abort();
       recognitionRef.current = null;
@@ -170,6 +179,28 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     setIsListening(false);
     isListeningRef.current = false;
   }, []);
+
+  /**
+   * Soft stop for Walkie-Talkie (Push-to-Talk) release:
+   * turns off auto-restart and calls recognition.stop() instead of abort()
+   * so the browser delivers the final spoken word tokens upon releasing key 3.
+   */
+  const stopKaraokeMicSoft = useCallback(() => {
+    keepListeningRef.current = false;
+    isPttHoldingRef.current = false;
+    setIsPttHolding(false);
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+    } else {
+      setIsListening(false);
+      isListeningRef.current = false;
+    }
+  }, []);
+
+  // Stop mic when micMode changes
+  useEffect(() => {
+    stopKaraokeMic();
+  }, [micMode, stopKaraokeMic]);
 
   const resetStoryProgress = useCallback(() => {
     stopKaraokeMic();
@@ -220,10 +251,11 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         if (!storyFinishedRewardGivenRef.current) {
           storyFinishedRewardGivenRef.current = true;
           onAddXp(25);
+          onReadingTextCompleted?.();
         }
       }
     },
-    [stopKaraokeMic, onCatActionChange, onAddXp]
+    [stopKaraokeMic, onCatActionChange, onAddXp, onReadingTextCompleted]
   );
 
   const rewardMatchedWord = useCallback(
@@ -329,6 +361,8 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
             return;
           }
           keepListeningRef.current = false;
+          isPttHoldingRef.current = false;
+          setIsPttHolding(false);
           setIsListening(false);
           isListeningRef.current = false;
           setMicError(friendlyMessage);
@@ -350,6 +384,8 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               // ignore
             }
           }
+          isPttHoldingRef.current = false;
+          setIsPttHolding(false);
           setIsListening(false);
           isListeningRef.current = false;
         },
@@ -376,6 +412,18 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
       startKaraokeMic();
     }
   }, [stopKaraokeMic, onCatActionChange, startKaraokeMic]);
+
+  const handlePttStart = useCallback(() => {
+    if (isFinishedRef.current || isPttHoldingRef.current || isListeningRef.current) return;
+    isPttHoldingRef.current = true;
+    setIsPttHolding(true);
+    startKaraokeMic();
+  }, [startKaraokeMic]);
+
+  const handlePttEnd = useCallback(() => {
+    if (!isPttHoldingRef.current && !isListeningRef.current) return;
+    stopKaraokeMicSoft();
+  }, [stopKaraokeMicSoft]);
 
   const handleSpeakCurrentWord = useCallback(() => {
     const activeToken = tokensRef.current[currentIndexRef.current];
@@ -421,43 +469,85 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
     }
   }, [stopKaraokeMic, onCatActionChange, matchedCount, totalWords, accuracyPercent, completedCount]);
 
-  // Global Hotkeys: Alt + 1 (speak current word), Alt + 2 (speak cat feedback), Alt + 3 (toggle mic unless Study room active)
+  // Global Hotkeys (without Alt):
+  // 1 — Speak current word, 2 — Speak cat feedback, 3 — Mic (click or walkie-talkie PTT), 4 — Restart story
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey) return;
+    const isInputFocused = () => {
       const activeEl = document.activeElement;
-      if (
-        isCustomEditorOpen ||
-        (activeEl instanceof HTMLElement &&
-          (activeEl.tagName === 'INPUT' ||
-            activeEl.tagName === 'TEXTAREA' ||
-            activeEl.isContentEditable))
-      ) {
-        return;
-      }
+      return (
+        activeEl instanceof HTMLElement &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable)
+      );
+    };
 
-      if (e.code === 'Digit1' || e.key === '1') {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isCustomEditorOpen) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (isInputFocused()) return;
+
+      const isKey1 = e.code === 'Digit1' || e.code === 'Numpad1' || e.key === '1';
+      const isKey2 = e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2';
+      const isKey3 = e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3';
+      const isKey4 = e.code === 'Digit4' || e.code === 'Numpad4' || e.key === '4';
+
+      if (isKey1) {
+        if (e.repeat) return;
         e.preventDefault();
         handleSpeakCurrentWord();
-      } else if (e.code === 'Digit2' || e.key === '2') {
+      } else if (isKey2) {
+        if (e.repeat) return;
         e.preventDefault();
         handleSpeakCatFeedback();
-      } else if ((e.code === 'Digit3' || e.key === '3') && !isStudyRoomActive) {
+      } else if (isKey3) {
+        if (e.repeat) return;
         e.preventDefault();
         if (!isFinishedRef.current) {
-          handleToggleMic();
+          if (micModeRef.current === 'ptt') {
+            handlePttStart();
+          } else {
+            handleToggleMic();
+          }
         }
+      } else if (isKey4) {
+        if (e.repeat) return;
+        e.preventDefault();
+        resetStoryProgress();
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const isKey3 = e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3';
+      if (isKey3 && micModeRef.current === 'ptt') {
+        e.preventDefault();
+        handlePttEnd();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (micModeRef.current === 'ptt' && (isPttHoldingRef.current || isListeningRef.current)) {
+        stopKaraokeMicSoft();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
   }, [
     isCustomEditorOpen,
     handleSpeakCurrentWord,
     handleSpeakCatFeedback,
     handleToggleMic,
-    isStudyRoomActive,
+    handlePttStart,
+    handlePttEnd,
+    resetStoryProgress,
+    stopKaraokeMicSoft,
   ]);
 
   const handleSkipCurrentWord = () => {
@@ -706,9 +796,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 value={customTitleDraft}
                 onChange={(e) => setCustomTitleDraft(e.target.value)}
                 maxLength={60}
-                placeholder={
-                  lang === 'en' ? 'Название текста (необязательно)...' : 'Название текста (необязательно)...'
-                }
+                placeholder="Название текста (необязательно)..."
                 aria-label="Название своего текста"
                 className="sm:w-64 px-3 py-2 rounded-xl bg-white border border-amber-300 text-slate-800 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
@@ -859,59 +947,113 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           </div>
         )}
 
+        {/* Walkie-Talkie Active Badge in Karaoke */}
+        {micMode === 'ptt' && !isFinished && (
+          <div
+            data-testid="karaoke-ptt-badge"
+            className={`px-4 py-2 rounded-xl text-xs font-black border flex items-center gap-2 transition ${
+              isListening || isPttHolding
+                ? 'bg-rose-100 text-rose-900 border-rose-400 animate-pulse'
+                : 'bg-amber-50 text-amber-950 border-amber-300'
+            }`}
+          >
+            <span>
+              {isListening || isPttHolding
+                ? '🔴 В эфире — читай выделенные слова вслух, отпусти [3] для паузы!'
+                : '📻 Режим рации: зажми [3] и читай, отпусти — пауза'}
+            </span>
+          </div>
+        )}
+
         {/* Control Buttons Bar */}
         <div className="flex items-center justify-between gap-2.5 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              data-testid="karaoke-toggle-mic-btn"
-              onClick={handleToggleMic}
-              disabled={isFinished}
-              title={
-                isStudyRoomActive
-                  ? 'Старт или пауза микрофона чтения'
-                  : 'Старт или пауза микрофона чтения (Alt + 3)'
-              }
-              className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-black text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 ${
-                isListening
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300 animate-pulse'
-                  : 'bg-teal-600 hover:bg-teal-700 text-white'
-              }`}
-            >
-              {isListening ? (
-                <>
-                  <MicOff className="w-4 h-4" />
-                  <span>Пауза чтения {isStudyRoomActive ? '' : '(Alt + 3)'}</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="w-4 h-4" />
-                  <span>🎤 Старт / Пауза {isStudyRoomActive ? '' : '(Alt + 3)'}</span>
-                </>
-              )}
-            </button>
+            {micMode === 'ptt' ? (
+              <button
+                type="button"
+                data-testid="karaoke-toggle-mic-btn"
+                disabled={isFinished}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  handlePttStart();
+                }}
+                onPointerUp={(e) => {
+                  e.preventDefault();
+                  handlePttEnd();
+                }}
+                onPointerLeave={() => {
+                  if (isPttHoldingRef.current) handlePttEnd();
+                }}
+                onPointerCancel={() => {
+                  if (isPttHoldingRef.current) handlePttEnd();
+                }}
+                title="Режим рации: зажми и удерживай кнопку (или клавишу 3), пока читаешь"
+                className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-black text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 touch-none select-none ${
+                  isListening || isPttHolding
+                    ? 'bg-rose-600 text-white ring-4 ring-rose-300 animate-pulse'
+                    : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                }`}
+              >
+                {isListening || isPttHolding ? (
+                  <>
+                    <Mic className="w-4 h-4 animate-bounce" />
+                    <span>🔴 В эфире — говори...</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4" />
+                    <span>📻 Держи и читай (3)</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="karaoke-toggle-mic-btn"
+                onClick={handleToggleMic}
+                disabled={isFinished}
+                title="Старт или пауза микрофона чтения (клавиша 3)"
+                className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-black text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 ${
+                  isListening
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300 animate-pulse'
+                    : 'bg-teal-600 hover:bg-teal-700 text-white'
+                }`}
+              >
+                {isListening ? (
+                  <>
+                    <MicOff className="w-4 h-4" />
+                    <span>Пауза чтения (3)</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4" />
+                    <span>🎤 Старт / Пауза (3)</span>
+                  </>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
               data-testid="karaoke-speak-word-btn"
               onClick={handleSpeakCurrentWord}
               disabled={isFinished}
-              title="Озвучить текущее подсвеченное слово (Alt + 1)"
+              title="Озвучить текущее подсвеченное слово (клавиша 1)"
               className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 disabled:opacity-40 text-amber-950 font-black text-xs border border-amber-300 transition active:scale-95 cursor-pointer"
             >
               <Volume2 className="w-4 h-4 text-amber-700" />
-              <span>🔊 Озвучить слово (Alt + 1)</span>
+              <span>🔊 Озвучить слово (1)</span>
             </button>
 
             <button
               type="button"
               data-testid="karaoke-speak-feedback-btn"
               onClick={handleSpeakCatFeedback}
-              title="Озвучить подсказку или отзыв котика (Alt + 2)"
+              title="Озвучить подсказку или отзыв котика (клавиша 2)"
               className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs border border-slate-300 transition active:scale-95 cursor-pointer"
             >
               <Volume2 className="w-4 h-4 text-teal-600" />
-              <span>🔊 Отзыв котика (Alt + 2)</span>
+              <span>🔊 Отзыв котика (2)</span>
             </button>
 
             <button
@@ -943,10 +1085,11 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
               type="button"
               data-testid="karaoke-restart-btn"
               onClick={resetStoryProgress}
+              title="Начать чтение этого текста сначала (клавиша 4)"
               className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs border border-slate-300 transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>🔄 Начать текст заново</span>
+              <span>🔄 Начать текст заново (4)</span>
             </button>
           </div>
         </div>
@@ -963,7 +1106,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 ? heardWordsPreview.join(' · ')
                 : isListening
                 ? 'слушаю твой голос...'
-                : 'нажми «Старт / Пауза» (Alt + 3) или «Прочитал(а) слово вслух»'}
+                : micMode === 'ptt'
+                ? 'зажми клавишу 3 (или кнопку микрофона) и читай вслух'
+                : 'нажми «Старт / Пауза» (3) или «Прочитал(а) слово вслух»'}
             </b>
           </span>
           <span className="text-slate-500 tabular-nums">
@@ -999,14 +1144,14 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-100 text-emerald-900 font-black text-xs sm:text-sm border border-emerald-300 transition cursor-pointer"
               >
                 <Volume2 className="w-4 h-4 text-emerald-700" />
-                <span>🔊 Озвучить результат (Alt + 2)</span>
+                <span>🔊 Озвучить результат (2)</span>
               </button>
               <button
                 type="button"
                 onClick={resetStoryProgress}
                 className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-2xs transition cursor-pointer"
               >
-                🔄 Прочитать историю ещё раз
+                🔄 Прочитать историю ещё раз (4)
               </button>
             </div>
           </div>

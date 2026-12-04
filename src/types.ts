@@ -4,7 +4,8 @@ export type AppMode =
   | 'word_goal' 
   | 'letter_sprint' 
   | 'cat_chat'
-  | 'global_chat';
+  | 'global_chat'
+  | 'reading';
 
 export type CatLevel = 
   | 'baby' 

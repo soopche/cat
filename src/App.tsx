@@ -103,6 +103,8 @@ import {
 import { LiveVoiceCommunicator } from './utils/liveVoiceChat';
 import { Play, Pause, StopCircle } from 'lucide-react';
 
+const ReadingHubMode = React.lazy(() => import('./components/reading/ReadingHubMode'));
+
 const LOCAL_SAVE_KEY = 'typecat_save_v32';
 
 const EMPTY_PET_STATS: PetStats = {
@@ -1163,10 +1165,15 @@ export default function App() {
       setIsCoopOpen(true);
     }
 
-    // In regular Co-op ('player'), switch off classic_pet (or global_chat when joining a partner's room) to speed_text.
+    // In regular Co-op ('player'), switch off classic_pet (or global_chat/reading when joining a partner's room) to speed_text.
     // In Study Mode ('teacher' | 'student'), allow ALL modes including classic_pet!
-    let activeCoopMode: CoopActiveMode = currentMode === 'global_chat' ? 'speed_text' : currentMode;
-    if (role === 'player' && (currentMode === 'classic_pet' || (currentMode === 'global_chat' && !asHost))) {
+    let activeCoopMode: CoopActiveMode =
+      currentMode === 'global_chat' || currentMode === 'reading' ? 'speed_text' : currentMode;
+    if (
+      role === 'player' &&
+      (currentMode === 'classic_pet' ||
+        ((currentMode === 'global_chat' || currentMode === 'reading') && !asHost))
+    ) {
       activeCoopMode = 'speed_text';
       setCurrentMode('speed_text');
     }
@@ -1480,7 +1487,11 @@ export default function App() {
     (partialConfig: Partial<CoopGameConfig>, startRound: boolean = false) => {
       if (!roomManagerRef.current || !isCoopHostRef.current) return;
       const fallbackMode: CoopActiveMode =
-        roomRoleRef.current === 'player' && currentMode === 'classic_pet' ? 'speed_text' : currentMode;
+        (roomRoleRef.current === 'player' && currentMode === 'classic_pet') ||
+        currentMode === 'global_chat' ||
+        currentMode === 'reading'
+          ? 'speed_text'
+          : currentMode;
       const baseMode: CoopActiveMode =
         partialConfig.mode ||
         coopSharedConfigRef.current?.mode ||
@@ -1567,6 +1578,9 @@ export default function App() {
       setCurrentMode(nextMode);
       if (nextMode === 'global_chat') {
         setHasGlobalChatBadge(false);
+        return;
+      }
+      if (nextMode === 'reading') {
         return;
       }
       if (roomManagerRef.current && (nextMode !== 'classic_pet' || roomRoleRef.current !== 'player')) {
@@ -2308,6 +2322,24 @@ export default function App() {
               onCreateRoom={handleCreateCoopRoom}
               onJoinRoom={handleJoinCoopRoom}
             />
+          )}
+
+          {currentMode === 'reading' && (
+            <React.Suspense
+              fallback={
+                <div className="w-full max-w-3xl bg-white/90 rounded-3xl border border-teal-200 p-8 text-center font-black text-teal-800 shadow-xs">
+                  Загружаем тренажёр чтения вслух... 📖
+                </div>
+              }
+            >
+              <ReadingHubMode
+                catLevel={displayLevel}
+                soundEnabled={soundEnabled}
+                onAddXp={handleAddXp}
+                onWordCompleted={handleWordCompletedInAnyMode}
+                isRewardMode={isRewardMode}
+              />
+            </React.Suspense>
           )}
         </main>
       </div>

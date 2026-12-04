@@ -16,7 +16,8 @@ import {
   MessageCircle,
   Shirt,
   Users,
-  GraduationCap
+  GraduationCap,
+  BookOpen
 } from 'lucide-react';
 import { AppMode, CatLevel } from '../types';
 import { getCatXpProgressInfo } from '../data/quests';
@@ -510,6 +511,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           <MessageCircle className="w-4 h-4 text-pink-500" />
           <span>{coopRoomCode ? 'Диалог с другом' : 'Диалог с котиком'}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="reading-mode-tab"
+          onClick={() => onSelectMode('reading')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+            currentMode === 'reading'
+              ? 'bg-white text-teal-700 shadow-sm border border-teal-200'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <BookOpen className="w-4 h-4 text-teal-500" />
+          <span>Чтение</span>
         </button>
 
         {showGlobalChatTab && (

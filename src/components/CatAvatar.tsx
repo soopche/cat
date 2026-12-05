@@ -1,6 +1,56 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CatAction, CatLevel } from '../types';
 import { WORD_EMOJIS } from '../data/words';
+
+const ENABLE_ILLUSTRATED_KITTEN_TEST = true;
+
+const KITTEN_SPRITE_FILES: Record<string, string> = {
+  idle: '/assets/cat/kitten/idle.png',
+  blink: '/assets/cat/kitten/blink.png',
+  eating: '/assets/cat/kitten/eating.png',
+  love: '/assets/cat/kitten/love.png',
+  playing: '/assets/cat/kitten/playing.png',
+  jump: '/assets/cat/kitten/jump.png',
+  smart: '/assets/cat/kitten/smart.png',
+  magic: '/assets/cat/kitten/magic.png',
+};
+
+function getKittenSpriteConfig(action: CatAction, isAutoBlinking: boolean): { src: string; animClass: string } {
+  switch (action) {
+    case 'idle':
+    case 'bow':
+      return {
+        src: isAutoBlinking ? KITTEN_SPRITE_FILES.blink : KITTEN_SPRITE_FILES.idle,
+        animClass: 'kitten-sprite-idle',
+      };
+    case 'blink':
+      return { src: KITTEN_SPRITE_FILES.blink, animClass: 'kitten-sprite-idle' };
+    case 'eating':
+      return { src: KITTEN_SPRITE_FILES.eating, animClass: 'kitten-sprite-eating' };
+    case 'love':
+    case 'dance':
+      return { src: KITTEN_SPRITE_FILES.love, animClass: 'kitten-sprite-love' };
+    case 'run':
+    case 'shake':
+    case 'sway':
+      return { src: KITTEN_SPRITE_FILES.playing, animClass: 'kitten-sprite-playing' };
+    case 'jump':
+    case 'spin':
+      return { src: KITTEN_SPRITE_FILES.jump, animClass: 'kitten-sprite-jump' };
+    case 'sleeping':
+    case 'lying':
+      return { src: KITTEN_SPRITE_FILES.blink, animClass: 'kitten-sprite-sleeping' };
+    case 'smart':
+      return { src: KITTEN_SPRITE_FILES.smart, animClass: 'kitten-sprite-smart' };
+    case 'magic':
+      return { src: KITTEN_SPRITE_FILES.magic, animClass: 'kitten-sprite-magic' };
+    default:
+      return {
+        src: isAutoBlinking ? KITTEN_SPRITE_FILES.blink : KITTEN_SPRITE_FILES.idle,
+        animClass: 'kitten-sprite-idle',
+      };
+  }
+}
 
 interface CatAvatarProps {
   mood?: 'happy' | 'sad' | 'excited' | 'sleepy';
@@ -20,6 +70,46 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
 }) => {
   const showEmoji = action !== 'idle' && category !== 'QUIZ';
   const activeEmoji = showEmoji ? (WORD_EMOJIS[currentWord] || '') : '';
+  const useIllustratedKitten = ENABLE_ILLUSTRATED_KITTEN_TEST && stage === 'kitten';
+  const [isAutoBlinking, setIsAutoBlinking] = useState(false);
+
+  // Preload all 8 kitten sprites so pose transitions never flicker
+  useEffect(() => {
+    if (!useIllustratedKitten) return;
+    Object.values(KITTEN_SPRITE_FILES).forEach((url) => {
+      const img = new Image();
+      img.src = url;
+    });
+  }, [useIllustratedKitten]);
+
+  // Natural periodic blinking every 3–5 seconds for 170ms when sitting in 'idle' or 'bow'
+  useEffect(() => {
+    if (!useIllustratedKitten || (action !== 'idle' && action !== 'bow')) {
+      setIsAutoBlinking(false);
+      return;
+    }
+
+    let blinkTimeoutId: number | undefined;
+    let closeTimeoutId: number | undefined;
+
+    const scheduleNextBlink = () => {
+      const delayMs = 3000 + Math.floor(Math.random() * 2000);
+      blinkTimeoutId = window.setTimeout(() => {
+        setIsAutoBlinking(true);
+        closeTimeoutId = window.setTimeout(() => {
+          setIsAutoBlinking(false);
+          scheduleNextBlink();
+        }, 175);
+      }, delayMs);
+    };
+
+    scheduleNextBlink();
+
+    return () => {
+      if (blinkTimeoutId !== undefined) window.clearTimeout(blinkTimeoutId);
+      if (closeTimeoutId !== undefined) window.clearTimeout(closeTimeoutId);
+    };
+  }, [useIllustratedKitten, action]);
 
   const getAnimationClass = () => {
     switch (action) {
@@ -38,7 +128,7 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
 
   let defaultScale = 1;
   if (stage === 'baby') defaultScale = 0.65;
-  else if (stage === 'kitten') defaultScale = 0.78;
+  else if (stage === 'kitten') defaultScale = useIllustratedKitten ? 0.96 : 0.78;
   else if (stage === 'teen') defaultScale = 0.88;
   else if (stage === 'adult') defaultScale = 0.96;
   else if (stage === 'grown') defaultScale = 1.02;
@@ -47,6 +137,46 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
   else if (stage === 'cosmic') defaultScale = 1.16;
 
   const finalScale = scaleOverride ?? defaultScale;
+
+  if (useIllustratedKitten) {
+    const { src: spriteSrc, animClass: spriteAnimClass } = getKittenSpriteConfig(action, isAutoBlinking);
+    const isAirborne = action === 'jump' || action === 'spin' || action === 'magic';
+
+    return (
+      <div
+        data-testid="kitten-illustrated-container"
+        className="relative transition-transform duration-300 select-none flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64"
+        style={{ transform: `scale(${finalScale})` }}
+      >
+        {/* Soft elliptical shadow under the paws */}
+        <div
+          data-testid="kitten-sprite-shadow"
+          className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-amber-950/20 blur-[3px] pointer-events-none transition-all duration-300 ${
+            isAirborne ? 'w-20 h-3 opacity-35 scale-70' : 'w-36 h-4.5 opacity-80 scale-100'
+          }`}
+        />
+
+        {/* Illustrated Kitten Sprite */}
+        <img
+          data-testid="kitten-illustrated-sprite"
+          data-action={action}
+          data-blinking={isAutoBlinking ? 'true' : 'false'}
+          src={spriteSrc}
+          alt="Котёнок"
+          draggable={false}
+          style={{ transition: 'opacity 0.15s ease-in-out' }}
+          className={`relative z-10 w-full h-full object-contain select-none pointer-events-none drop-shadow-md ${spriteAnimClass}`}
+        />
+
+        {/* Floating word emoji bubble when active */}
+        {activeEmoji && (
+          <div className="absolute top-2 right-2 z-20 w-12 h-12 rounded-full bg-white border-2 border-amber-300 shadow-md flex items-center justify-center text-2xl animate-bounce pointer-events-none select-none">
+            {activeEmoji}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div 

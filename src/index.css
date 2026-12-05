@@ -36,3 +36,142 @@
 .animate-bounce-high { animation: bounce-high 0.5s ease-in-out infinite; }
 .animate-fade-in-up { animation: fadeInUp 0.4s ease-out; }
 .animate-fade-in { animation: fadeIn 0.3s ease-out; }
+
+/* Illustrated Kitten Sprite Animations (stage === 'kitten' test) */
+@keyframes kitten-breathe-idle {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(2px) scale(1.02, 0.98);
+  }
+}
+
+@keyframes kitten-love-bounce {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg) scale(1, 1);
+  }
+  25% {
+    transform: translateY(-10px) rotate(-2deg) scale(1.03, 1.03);
+  }
+  50% {
+    transform: translateY(0px) rotate(2deg) scale(1.02, 0.98);
+  }
+  75% {
+    transform: translateY(-10px) rotate(2deg) scale(1.03, 1.03);
+  }
+}
+
+@keyframes kitten-sleep-breathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(2px) scale(1.03, 0.965);
+  }
+}
+
+@keyframes kitten-eating-nom {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  25% {
+    transform: translateY(3px) scale(1.03, 0.97);
+  }
+  50% {
+    transform: translateY(-2px) scale(0.97, 1.03);
+  }
+  75% {
+    transform: translateY(3px) scale(1.03, 0.97);
+  }
+}
+
+@keyframes kitten-jump-arc {
+  0% {
+    transform: translateY(0px) translateX(0px) scale(1.05, 0.94);
+  }
+  15% {
+    transform: translateY(-14px) translateX(4px) scale(0.97, 1.04);
+  }
+  45% {
+    transform: translateY(-40px) translateX(10px) scale(1.02, 1.02);
+  }
+  70% {
+    transform: translateY(-18px) translateX(6px) scale(0.99, 1.02);
+  }
+  88% {
+    transform: translateY(2px) translateX(0px) scale(1.05, 0.94);
+  }
+  100% {
+    transform: translateY(0px) translateX(0px) scale(1, 1);
+  }
+}
+
+@keyframes kitten-playing-rock {
+  0%, 100% {
+    transform: translateX(0px) translateY(0px) rotate(0deg);
+  }
+  25% {
+    transform: translateX(-6px) translateY(-5px) rotate(-3deg);
+  }
+  50% {
+    transform: translateX(2px) translateY(1px) rotate(1deg) scale(1.02, 0.98);
+  }
+  75% {
+    transform: translateX(7px) translateY(-6px) rotate(3.5deg);
+  }
+}
+
+@keyframes kitten-smart-nod {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1, 1);
+  }
+  50% {
+    transform: translateY(-3px) rotate(-1.5deg) scale(1.02, 0.985);
+  }
+}
+
+@keyframes kitten-magic-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.5deg) scale(1);
+    filter: drop-shadow(0 8px 14px rgba(245, 158, 11, 0.35));
+  }
+  50% {
+    transform: translateY(-11px) rotate(1.5deg) scale(1.03);
+    filter: drop-shadow(0 14px 22px rgba(250, 204, 21, 0.65)) drop-shadow(0 0 12px rgba(168, 85, 247, 0.45));
+  }
+}
+
+.kitten-sprite-idle {
+  animation: kitten-breathe-idle 2.8s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-love {
+  animation: kitten-love-bounce 1.2s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-sleeping {
+  animation: kitten-sleep-breathe 3.6s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-eating {
+  animation: kitten-eating-nom 0.75s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-jump {
+  animation: kitten-jump-arc 0.95s cubic-bezier(0.25, 0.8, 0.35, 1) infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-playing {
+  animation: kitten-playing-rock 1.15s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-smart {
+  animation: kitten-smart-nod 2.4s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.kitten-sprite-magic {
+  animation: kitten-magic-float 2.1s ease-in-out infinite;
+  transform-origin: center center;
+}
+

@@ -1044,21 +1044,30 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               category={currentCategory}
             />
 
-            {/* Cute Mailbox Envelope beside the cat */}
-            <div className="absolute -top-1 -right-2 sm:-right-4 z-20">
+            {/* Cute Mailbox Envelope positioned cleanly above-right of the cat's ears */}
+            <div
+              data-testid="cat-mailbox-envelope-container"
+              className="absolute top-1 -right-4 sm:top-0 sm:-right-6 z-20"
+            >
               <button
                 type="button"
+                data-testid="cat-mailbox-envelope-btn"
                 onClick={handleOpenMailbox}
-                className={`relative p-2.5 rounded-2xl transition transform active:scale-95 shadow-md flex items-center justify-center ${
+                className={`relative p-2 rounded-2xl transition transform active:scale-95 shadow-md flex items-center justify-center select-none ${
                   pendingLetter
-                    ? 'bg-amber-400 hover:bg-amber-500 text-amber-950 ring-4 ring-amber-200 animate-bounce'
-                    : 'bg-white/80 hover:bg-white text-slate-400 border border-slate-200'
+                    ? 'bg-amber-300/95 hover:bg-amber-400 text-amber-950 ring-4 ring-amber-200 animate-bounce'
+                    : 'bg-white/90 hover:bg-white text-slate-400 border border-slate-200'
                 }`}
                 title={pendingLetter ? 'Есть новое письмо от котика! Нажми прочитать' : 'Почта пуста'}
               >
-                <span className="text-2xl leading-none">
-                  {pendingLetter ? '💌' : '✉️'}
-                </span>
+                <img
+                  src="/assets/cat/kitten/envelope.png"
+                  alt="Почта котика"
+                  draggable={false}
+                  className={`w-8 h-8 object-contain select-none pointer-events-none transition-opacity ${
+                    pendingLetter ? 'opacity-100 scale-105' : 'opacity-65 grayscale-[25%]'
+                  }`}
+                />
 
                 {pendingLetter && (
                   <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-pulse">

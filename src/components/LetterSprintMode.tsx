@@ -137,6 +137,7 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
   const [lettersMastered, setLettersMastered] = useState<string[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(300);
   const [hintKey, setHintKey] = useState<string | null>(null);
+  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
   const [errorsCount, setErrorsCount] = useState<number>(0);
   const [hasSaved, setHasSaved] = useState<boolean>(false);
 
@@ -467,15 +468,26 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
     }
   }, [isCoopRoomActive, isPlaying, isFinished, coopPartner?.isFinished, remainingSeconds]);
 
-  // Hint key
+  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity before smoothly offering help
   useEffect(() => {
+    setIsSmartHintVisible(false);
+    setHintKey(null);
     if (!isPlaying || !currentWord || isFinished) return;
-    const nextChar = currentWord[typedChars.length];
     const timer = setTimeout(() => {
-      setHintKey(nextChar);
-    }, 3500);
+      setIsSmartHintVisible(true);
+    }, 2000);
     return () => clearTimeout(timer);
   }, [isPlaying, currentWord, typedChars, isFinished]);
+
+  const handleActivateSmartHint = useCallback(() => {
+    if (!isPlaying || !currentWord || isFinished) return;
+    const nextChar = currentWord[typedChars.length];
+    if (!nextChar) return;
+    setHintKey(nextChar);
+    if (soundEnabled) {
+      speakRussianText(`Буква ${nextChar}`);
+    }
+  }, [isPlaying, currentWord, isFinished, typedChars, soundEnabled]);
 
   // Complete word
   const handleWordComplete = useCallback(() => {
@@ -1022,16 +1034,16 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
             </div>
 
             {/* Big Word */}
-            <div className="flex items-center justify-center gap-1 text-5xl sm:text-6xl font-mono font-black tracking-widest my-2 flex-wrap">
+            <div className="flex items-center justify-center gap-1 text-5xl sm:text-6xl font-mono font-black tracking-widest my-2 flex-wrap select-none">
               {currentWord.split('').map((char, index) => {
-                let colorClass = "text-slate-300";
+                let colorClass = "text-slate-300 border-b-4 border-transparent";
                 if (index < typedChars.length) {
-                  colorClass = "text-purple-600";
+                  colorClass = "text-purple-600 border-b-4 border-transparent";
                 } else if (index === typedChars.length) {
-                  colorClass = "text-slate-900 border-b-4 border-purple-600 animate-pulse";
+                  colorClass = "text-slate-900 border-b-4 border-purple-600";
                 }
                 return (
-                  <span key={index} className={`${colorClass} transition-colors duration-150`}>
+                  <span key={index} className={`inline-block px-[1px] ${colorClass} transition-colors duration-100`}>
                     {char}
                   </span>
                 );
@@ -1058,6 +1070,23 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
                 <Volume2 className="w-4 h-4 text-purple-600" />
                 <span>Озвучить слово (Alt + 1)</span>
               </button>
+
+              {isSmartHintVisible && expectedChar && (
+                <button
+                  type="button"
+                  data-testid="smart-hint-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleActivateSmartHint}
+                  className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
+                >
+                  <span>💡</span>
+                  <span>
+                    {hintKey
+                      ? `Подсказка: «${expectedChar}»`
+                      : 'Подсказать'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Letter Progress Dots */}

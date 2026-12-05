@@ -665,6 +665,10 @@ export const CatChatMode: React.FC<CatChatModeProps> = ({
         <input
           ref={inputRef}
           type="text"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           placeholder={

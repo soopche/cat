@@ -32,7 +32,9 @@ export type CatAction =
   | 'blink' 
   | 'lying'
   | 'smart'
-  | 'magic';
+  | 'magic'
+  | 'playing'
+  | 'talk';
 
 export interface PetStats {
   hunger: number;

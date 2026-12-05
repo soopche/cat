@@ -100,6 +100,8 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   const [cpm, setCpm] = useState<number>(0);
   const [accuracy, setAccuracy] = useState<number>(100);
   const [hasSaved, setHasSaved] = useState<boolean>(false);
+  const [hintKey, setHintKey] = useState<string | null>(null);
+  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
   const [countdownValue, setCountdownValue] = useState<number>(3);
 
@@ -152,6 +154,8 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     setCpm(0);
     setAccuracy(100);
     setHasSaved(false);
+    setHintKey(null);
+    setIsSmartHintVisible(false);
     setRacePhase('ready');
     racePhaseRef.current = 'ready';
     setCountdownValue(3);
@@ -214,12 +218,9 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         racePhaseRef.current = 'racing';
         setStartTime(Date.now());
         if (soundEnabled) playCorrectBeep();
-        if (isMobileMode) {
-          tabletInputRef.current?.focus({ preventScroll: true });
-        }
       }
     }, 1000);
-  }, [resetTest, soundEnabled, isMobileMode]);
+  }, [resetTest, soundEnabled]);
 
   // Start button handler (Solo or Co-op Host)
   const handleStartRace = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
@@ -329,6 +330,24 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [startTime, isFinished, racePhase, targetText.length, onUpdateCoopSelfProgress]);
+
+  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity when racing
+  useEffect(() => {
+    setIsSmartHintVisible(false);
+    setHintKey(null);
+    if (isFinished || racePhase !== 'racing' || !targetText) return;
+    const timer = setTimeout(() => {
+      setIsSmartHintVisible(true);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [typedText, targetText, isFinished, racePhase]);
+
+  const handleActivateSmartHint = useCallback(() => {
+    if (isFinished || racePhase !== 'racing' || !targetText) return;
+    const nextChar = targetText[typedText.length];
+    if (!nextChar) return;
+    setHintKey(nextChar);
+  }, [isFinished, racePhase, targetText, typedText]);
 
   // Complete handling
   const completeTyping = useCallback((finalErrors: number) => {
@@ -860,11 +879,6 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       <div 
         ref={textContainerRef}
         translate="no"
-        onClick={() => {
-          if (isMobileMode && racePhase === 'racing') {
-            tabletInputRef.current?.focus({ preventScroll: true });
-          }
-        }}
         className="notranslate w-full bg-white rounded-3xl p-5 sm:p-7 shadow-md border-2 border-slate-200/90 min-h-[170px] relative font-sans text-lg sm:text-xl leading-relaxed select-none overflow-y-auto max-h-[300px]"
       >
         {!isFinished && racePhase === 'ready' && (
@@ -916,13 +930,13 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           </div>
         )}
 
-        <div translate="no" className="notranslate tracking-wide whitespace-pre-wrap break-words">
+        <div translate="no" className="notranslate tracking-wide whitespace-pre-wrap break-words font-medium">
           {targetText.split('').map((char, idx) => {
-            let className = "notranslate transition-colors duration-150 ";
+            let className = "notranslate transition-colors duration-100 ";
             if (idx < typedText.length) {
-              className += "text-emerald-600 font-semibold bg-emerald-50/60 rounded ";
+              className += "text-emerald-600 bg-emerald-50/60 rounded ";
             } else if (idx === typedText.length) {
-              className += "text-blue-900 bg-blue-200/80 rounded px-0.5 border-b-4 border-blue-600 font-bold animate-pulse ";
+              className += "text-slate-900 bg-amber-200/80 rounded underline decoration-orange-500 decoration-2 underline-offset-4 ";
             } else {
               className += "text-slate-400 ";
             }
@@ -934,6 +948,25 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
             );
           })}
         </div>
+
+        {isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar && (
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              data-testid="smart-hint-btn"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleActivateSmartHint}
+              className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
+            >
+              <span>💡</span>
+              <span>
+                {hintKey
+                  ? `Подсказка: нажми «${currentChar === ' ' ? 'ПРОБЕЛ' : currentChar}»`
+                  : 'Подсказать следующую букву'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Completion Modal / Banner (includes Co-op Winner & Partner Stats Comparison) */}
@@ -1061,7 +1094,7 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       {/* Virtual Keyboard */}
       <VirtualKeyboard
         currentExpectedChar={currentChar}
-        hintKey={null}
+        hintKey={hintKey}
         onKeyPress={handleCharInput}
         isMobileMode={isMobileMode}
         onToggleMobileMode={onToggleMobileMode}

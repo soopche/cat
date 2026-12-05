@@ -3,6 +3,18 @@ import { CatAction, CatLevel } from '../types';
 import { WORD_EMOJIS } from '../data/words';
 
 const ENABLE_ILLUSTRATED_KITTEN_TEST = true;
+const ENABLE_ILLUSTRATED_BABY_CAT = true;
+
+const BABY_SPRITE_FILES: Record<string, string> = {
+  idle: '/assets/cat/baby/idle.png',
+  blink: '/assets/cat/baby/blink.png',
+  eating: '/assets/cat/baby/eating.png',
+  love: '/assets/cat/baby/love.png',
+  playing: '/assets/cat/baby/playing.png',
+  jump: '/assets/cat/baby/jump.png',
+  smart: '/assets/cat/baby/smart.png',
+  talk: '/assets/cat/baby/talk.png',
+};
 
 const KITTEN_SPRITE_FILES: Record<string, string> = {
   idle: '/assets/cat/kitten/idle.png',
@@ -15,7 +27,67 @@ const KITTEN_SPRITE_FILES: Record<string, string> = {
   magic: '/assets/cat/kitten/magic.png',
 };
 
-function getKittenSpriteConfig(action: CatAction, isAutoBlinking: boolean): { src: string; animClass: string } {
+function getBabySpriteConfig(
+  action: CatAction,
+  category: string,
+  isAutoBlinking: boolean
+): { src: string; animClass: string } {
+  // Category-driven active states when in idle/bow or matching action:
+  // "Когда активна категория ИГРА (HAPPINESS), на экране отображается Стейт 5 (Играет)."
+  // "Когда активна категория ОБЩЕНИЕ (COMMUNICATION), отображается Стейт 8 (Разговор/Мяу) вместо магии."
+  if (action === 'playing' || (category === 'HAPPINESS' && (action === 'idle' || action === 'bow' || action === 'love'))) {
+    return { src: BABY_SPRITE_FILES.playing, animClass: 'kitten-sprite-playing' };
+  }
+  if (action === 'talk' || action === 'magic' || (category === 'COMMUNICATION' && (action === 'idle' || action === 'bow' || action === 'love'))) {
+    return { src: BABY_SPRITE_FILES.talk, animClass: 'kitten-sprite-smart' };
+  }
+
+  switch (action) {
+    case 'idle':
+    case 'bow':
+      return {
+        src: isAutoBlinking ? BABY_SPRITE_FILES.blink : BABY_SPRITE_FILES.idle,
+        animClass: 'kitten-sprite-idle',
+      };
+    case 'blink':
+      return { src: BABY_SPRITE_FILES.blink, animClass: 'kitten-sprite-idle' };
+    case 'eating':
+      return { src: BABY_SPRITE_FILES.eating, animClass: 'kitten-sprite-eating' };
+    case 'love':
+    case 'dance':
+      return { src: BABY_SPRITE_FILES.love, animClass: 'kitten-sprite-love' };
+    case 'run':
+    case 'shake':
+    case 'sway':
+      return { src: BABY_SPRITE_FILES.playing, animClass: 'kitten-sprite-playing' };
+    case 'jump':
+    case 'spin':
+      return { src: BABY_SPRITE_FILES.jump, animClass: 'kitten-sprite-jump' };
+    case 'sleeping':
+    case 'lying':
+      return { src: BABY_SPRITE_FILES.blink, animClass: 'kitten-sprite-sleeping' };
+    case 'smart':
+      return { src: BABY_SPRITE_FILES.smart, animClass: 'kitten-sprite-smart' };
+    default:
+      return {
+        src: isAutoBlinking ? BABY_SPRITE_FILES.blink : BABY_SPRITE_FILES.idle,
+        animClass: 'kitten-sprite-idle',
+      };
+  }
+}
+
+function getKittenSpriteConfig(
+  action: CatAction,
+  category: string,
+  isAutoBlinking: boolean
+): { src: string; animClass: string } {
+  if (action === 'playing' || (category === 'HAPPINESS' && (action === 'idle' || action === 'bow'))) {
+    return { src: KITTEN_SPRITE_FILES.playing, animClass: 'kitten-sprite-playing' };
+  }
+  if (action === 'talk') {
+    return { src: KITTEN_SPRITE_FILES.love, animClass: 'kitten-sprite-love' };
+  }
+
   switch (action) {
     case 'idle':
     case 'bow':
@@ -72,23 +144,26 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
   hideWordEmoji = false,
   emojiOverride,
 }) => {
-  const showEmoji = action !== 'idle' && category !== 'QUIZ' && !hideWordEmoji;
+  const showEmoji = action !== 'idle' && action !== 'blink' && category !== 'QUIZ' && !hideWordEmoji;
   const activeEmoji = showEmoji ? (emojiOverride || WORD_EMOJIS[currentWord] || '') : '';
+  const useIllustratedBaby = ENABLE_ILLUSTRATED_BABY_CAT && stage === 'baby';
   const useIllustratedKitten = ENABLE_ILLUSTRATED_KITTEN_TEST && stage === 'kitten';
+  const useIllustratedSprite = useIllustratedBaby || useIllustratedKitten;
   const [isAutoBlinking, setIsAutoBlinking] = useState(false);
 
-  // Preload all 8 kitten sprites so pose transitions never flicker
+  // Preload all 8 baby/kitten sprites so pose transitions never flicker
   useEffect(() => {
-    if (!useIllustratedKitten) return;
-    Object.values(KITTEN_SPRITE_FILES).forEach((url) => {
+    if (!useIllustratedSprite) return;
+    const files = useIllustratedBaby ? BABY_SPRITE_FILES : KITTEN_SPRITE_FILES;
+    Object.values(files).forEach((url) => {
       const img = new Image();
       img.src = url;
     });
-  }, [useIllustratedKitten]);
+  }, [useIllustratedSprite, useIllustratedBaby]);
 
-  // Natural periodic blinking every 3–5 seconds for 170ms when sitting in 'idle' or 'bow'
+  // Natural periodic blinking every 3–5 seconds for 175ms when sitting in 'idle' or 'bow'
   useEffect(() => {
-    if (!useIllustratedKitten || (action !== 'idle' && action !== 'bow')) {
+    if (!useIllustratedSprite || (action !== 'idle' && action !== 'bow')) {
       setIsAutoBlinking(false);
       return;
     }
@@ -97,13 +172,13 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
     let closeTimeoutId: number | undefined;
 
     const scheduleNextBlink = () => {
-      const delayMs = 3000 + Math.floor(Math.random() * 2000);
+      const delayMs = 2800 + Math.floor(Math.random() * 1800);
       blinkTimeoutId = window.setTimeout(() => {
         setIsAutoBlinking(true);
         closeTimeoutId = window.setTimeout(() => {
           setIsAutoBlinking(false);
           scheduleNextBlink();
-        }, 175);
+        }, 180);
       }, delayMs);
     };
 
@@ -113,7 +188,7 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
       if (blinkTimeoutId !== undefined) window.clearTimeout(blinkTimeoutId);
       if (closeTimeoutId !== undefined) window.clearTimeout(closeTimeoutId);
     };
-  }, [useIllustratedKitten, action]);
+  }, [useIllustratedSprite, action]);
 
   const getAnimationClass = () => {
     switch (action) {
@@ -131,7 +206,7 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
   };
 
   let defaultScale = 1;
-  if (stage === 'baby') defaultScale = 0.65;
+  if (stage === 'baby') defaultScale = useIllustratedBaby ? 0.94 : 0.65;
   else if (stage === 'kitten') defaultScale = useIllustratedKitten ? 0.96 : 0.78;
   else if (stage === 'teen') defaultScale = 0.88;
   else if (stage === 'adult') defaultScale = 0.96;
@@ -142,14 +217,17 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
 
   const finalScale = scaleOverride ?? defaultScale;
 
-  if (useIllustratedKitten) {
-    const { src: spriteSrc, animClass: spriteAnimClass } = getKittenSpriteConfig(action, isAutoBlinking);
+  if (useIllustratedSprite) {
+    const { src: spriteSrc, animClass: spriteAnimClass } = useIllustratedBaby
+      ? getBabySpriteConfig(action, category, isAutoBlinking)
+      : getKittenSpriteConfig(action, category, isAutoBlinking);
     const isJumping = action === 'jump' || action === 'spin';
-    const isMagic = action === 'magic';
+    const isMagic = action === 'magic' && !useIllustratedBaby;
 
     return (
       <div
         data-testid="kitten-illustrated-container"
+        data-stage={stage}
         className="relative select-none flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64"
         style={{ transform: `scale(${finalScale})` }}
       >
@@ -169,13 +247,14 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
           />
         </div>
 
-        {/* Illustrated Kitten Sprite — GPU-accelerated transform without conflicting CSS transitions */}
+        {/* Illustrated Baby / Kitten Sprite — GPU-accelerated transform without conflicting CSS transitions */}
         <img
           data-testid="kitten-illustrated-sprite"
+          data-stage={stage}
           data-action={action}
           data-blinking={isAutoBlinking ? 'true' : 'false'}
           src={spriteSrc}
-          alt="Котёнок"
+          alt={useIllustratedBaby ? 'Малыш-котик' : 'Котёнок'}
           draggable={false}
           className={`relative z-10 w-full h-full object-contain select-none pointer-events-none drop-shadow-md ${spriteAnimClass}`}
         />
@@ -184,7 +263,11 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
         {activeEmoji && (
           <div
             data-testid="cat-word-emoji-bubble"
-            className="absolute top-2 right-2 z-20 w-12 h-12 rounded-full bg-white border-2 border-amber-300 shadow-md flex items-center justify-center text-2xl animate-reward-pop-in pointer-events-none select-none"
+            className={`absolute top-1 ${
+              useIllustratedBaby && (action === 'talk' || category === 'COMMUNICATION')
+                ? 'left-1'
+                : 'right-1'
+            } z-20 w-12 h-12 rounded-full bg-white border-2 border-amber-300 shadow-md flex items-center justify-center text-2xl animate-reward-pop-in pointer-events-none select-none`}
           >
             {activeEmoji}
           </div>

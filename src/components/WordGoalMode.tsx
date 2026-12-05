@@ -86,6 +86,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
   const [cpm, setCpm] = useState<number>(0);
   const [accuracy, setAccuracy] = useState<number>(100);
   const [hintKey, setHintKey] = useState<string | null>(null);
+  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
   const [countdownValue, setCountdownValue] = useState<number>(3);
 
@@ -166,6 +167,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
     setCpm(0);
     setAccuracy(100);
     setHintKey(null);
+    setIsSmartHintVisible(false);
     setRacePhase('ready');
     racePhaseRef.current = 'ready';
     setCountdownValue(3);
@@ -232,12 +234,9 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
         racePhaseRef.current = 'racing';
         setStartTime(Date.now());
         if (soundEnabled) playCorrectBeep();
-        if (isMobileMode) {
-          tabletInputRef.current?.focus({ preventScroll: true });
-        }
       }
     }, 1000);
-  }, [targetGoal, wordsQueue, startGoalGame, soundEnabled, isMobileMode]);
+  }, [targetGoal, wordsQueue, startGoalGame, soundEnabled]);
 
   // Start button handler (Solo or Co-op Host)
   const handleStartRace = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
@@ -369,15 +368,26 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
 
   const currentWord = wordsQueue[currentWordIndex] || '';
 
-  // Auto hint (only when actively racing)
+  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity when racing
   useEffect(() => {
+    setIsSmartHintVisible(false);
+    setHintKey(null);
     if (!currentWord || isFinished || racePhase !== 'racing') return;
-    const nextChar = currentWord[typedChars.length];
     const timer = setTimeout(() => {
-      setHintKey(nextChar);
-    }, 3500);
+      setIsSmartHintVisible(true);
+    }, 2000);
     return () => clearTimeout(timer);
   }, [currentWord, typedChars, isFinished, racePhase]);
+
+  const handleActivateSmartHint = useCallback(() => {
+    if (!currentWord || isFinished || racePhase !== 'racing') return;
+    const nextChar = currentWord[typedChars.length];
+    if (!nextChar) return;
+    setHintKey(nextChar);
+    if (soundEnabled) {
+      speakRussianText(`Буква ${nextChar}`);
+    }
+  }, [currentWord, isFinished, racePhase, typedChars, soundEnabled]);
 
   // Handle completion
   const handleFinished = useCallback((finalErrors: number) => {
@@ -821,11 +831,6 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
       {!isFinished && currentWord && (
         <div
           translate="no"
-          onClick={() => {
-            if (isMobileMode && racePhase === 'racing') {
-              tabletInputRef.current?.focus({ preventScroll: true });
-            }
-          }}
           className="notranslate w-full bg-white rounded-3xl p-6 sm:p-8 shadow-md border-2 border-emerald-100 flex flex-col items-center justify-center relative min-h-[190px]"
         >
           {racePhase === 'ready' && (
@@ -875,14 +880,14 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
           {/* Big typed characters */}
           <div translate="no" className="notranslate flex items-center justify-center gap-1 text-5xl sm:text-6xl font-mono font-black tracking-widest my-2 flex-wrap select-none">
             {currentWord.split('').map((char, index) => {
-              let colorClass = "text-slate-300";
+              let colorClass = "text-slate-300 border-b-4 border-transparent";
               if (index < typedChars.length) {
-                colorClass = "text-emerald-500";
+                colorClass = "text-emerald-500 border-b-4 border-transparent";
               } else if (index === typedChars.length) {
-                colorClass = "text-slate-900 border-b-4 border-emerald-500 animate-pulse";
+                colorClass = "text-slate-900 border-b-4 border-emerald-500";
               }
               return (
-                <span key={index} translate="no" className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-150`}>
+                <span key={index} translate="no" className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-100`}>
                   {char === ' ' ? '\u00A0' : char}
                 </span>
               );
@@ -909,6 +914,23 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
               <Volume2 className="w-4 h-4 text-emerald-600" />
               <span>Озвучить слово (Alt + 1)</span>
             </button>
+
+            {isSmartHintVisible && racePhase === 'racing' && expectedChar && (
+              <button
+                type="button"
+                data-testid="smart-hint-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleActivateSmartHint}
+                className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
+              >
+                <span>💡</span>
+                <span>
+                  {hintKey
+                    ? `Подсказка: «${expectedChar}»`
+                    : 'Подсказать'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -30,11 +30,10 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   disabled = false
 }) => {
   const getKeyProps = (char: string) => {
-    const isTarget = currentExpectedChar === char;
     const isHint = hintKey === char;
 
     let baseClass =
-      "m-0.5 rounded-xl font-bold flex items-center justify-center transition-all select-none border-b-4 ";
+      "m-0.5 rounded-xl font-bold flex items-center justify-center transition-colors duration-150 select-none border-b-4 ";
 
     let colorClass = "bg-white text-slate-700 border-slate-300 shadow-sm ";
 
@@ -42,10 +41,8 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
       colorClass = "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed ";
     } else if (isHint) {
       colorClass = "bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 scale-105 animate-pulse shadow-md ";
-    } else if (isTarget) {
-      colorClass = "bg-sky-100 text-sky-800 border-sky-400 ring-2 ring-sky-300 scale-105 shadow ";
     } else if (isMobileMode) {
-      colorClass = "bg-white text-slate-700 border-slate-300 hover:bg-sky-50 active:scale-95 active:border-b ";
+      colorClass = "bg-white text-slate-700 border-slate-300 hover:bg-amber-50 active:scale-95 active:border-b ";
     }
 
     const sizeStyle = {
@@ -60,7 +57,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     };
   };
 
-  const isSpaceTarget = currentExpectedChar === ' ';
+  const isSpaceHint = hintKey === ' ';
 
   return (
     <div className="w-full max-w-4xl flex flex-col items-center">
@@ -68,6 +65,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
       <div className="w-full flex items-center justify-between px-2 mb-1.5 text-xs text-slate-500">
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={onToggleMobileMode}
             className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium transition ${
               isMobileMode
@@ -84,6 +82,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
         <div className="flex items-center gap-1.5 bg-white/80 backdrop-blur px-2 py-0.5 rounded-lg border border-slate-200">
           <span className="text-[11px] font-medium text-slate-400 mr-1">Размер:</span>
           <button
+            type="button"
             onClick={() => onSetKbScale(Math.max(0.65, Number((kbScale - 0.1).toFixed(2))))}
             className="p-1 rounded hover:bg-slate-100 text-slate-600"
             title="Уменьшить клавиши"
@@ -94,6 +93,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
             {Math.round(kbScale * 100)}%
           </span>
           <button
+            type="button"
             onClick={() => onSetKbScale(Math.min(1.4, Number((kbScale + 0.1).toFixed(2))))}
             className="p-1 rounded hover:bg-slate-100 text-slate-600"
             title="Увеличить клавиши"
@@ -117,6 +117,10 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
                   disabled={disabled}
                   className={kProps.className}
                   style={kProps.style}
+                  onPointerDown={(e) => {
+                    // Prevent button focus from stealing or triggering mobile OS keyboard transitions
+                    e.preventDefault();
+                  }}
                   onClick={() => {
                     if (isMobileMode && !disabled) {
                       onKeyPress(char);
@@ -136,17 +140,20 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
             type="button"
             tabIndex={-1}
             disabled={disabled}
+            onPointerDown={(e) => {
+              e.preventDefault();
+            }}
             onClick={() => {
               if (isMobileMode && !disabled) {
                 onKeyPress(' ');
               }
             }}
-            className={`rounded-xl font-bold flex items-center justify-center transition-all select-none border-b-4 ${
+            className={`rounded-xl font-bold flex items-center justify-center transition-colors duration-150 select-none border-b-4 ${
               disabled
                 ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
-                : isSpaceTarget
-                ? 'bg-sky-100 text-sky-800 border-sky-400 ring-4 ring-sky-200 scale-105 shadow-md'
-                : 'bg-white text-slate-500 border-slate-300 shadow-sm hover:bg-sky-50'
+                : isSpaceHint
+                ? 'bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 scale-105 animate-pulse shadow-md'
+                : 'bg-white text-slate-500 border-slate-300 shadow-sm hover:bg-amber-50'
             } ${isMobileMode && !disabled ? 'cursor-pointer active:scale-95' : 'cursor-default'}`}
             style={{
               width: `${16 * kbScale}rem`,

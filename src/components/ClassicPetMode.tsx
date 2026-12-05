@@ -117,6 +117,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const [typedChars, setTypedChars] = useState<string>('');
   const [catAction, setCatAction] = useState<CatAction>('idle');
   const [hintKey, setHintKey] = useState<string | null>(null);
+  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
   const [message, setMessage] = useState<string>("Напечатай слово, чтобы позаботиться о котике!");
   const [showCustomInput, setShowCustomInput] = useState<boolean>(false);
   const [customInputValue, setCustomInputValue] = useState<string>('');
@@ -250,8 +251,16 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setCurrentWord(nextWord);
     setTypedChars('');
     setHintKey(null);
+    setIsSmartHintVisible(false);
     wordStartTimeRef.current = Date.now();
-    setCatAction('idle');
+    const effectiveCat = customWord ? 'CUSTOM' : category;
+    if (effectiveCat === 'HAPPINESS') {
+      setCatAction('playing');
+    } else if (effectiveCat === 'COMMUNICATION') {
+      setCatAction('talk');
+    } else {
+      setCatAction('idle');
+    }
     setIsQuizMode(false);
     setWaitingForConfirmation(false);
     setMessage("Печатай слово!");
@@ -395,15 +404,27 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (soundEnabled) playSuccessFanfare();
   };
 
-  // Key hint
+  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity before smoothly offering help
   useEffect(() => {
+    setIsSmartHintVisible(false);
+    setHintKey(null);
     if (!currentWord || waitingForConfirmation) return;
-    const nextChar = currentWord[typedChars.length];
     const hintTimer = setTimeout(() => {
-      setHintKey(nextChar);
-    }, 3200);
+      setIsSmartHintVisible(true);
+    }, 2000);
     return () => clearTimeout(hintTimer);
   }, [typedChars, currentWord, waitingForConfirmation]);
+
+  const handleActivateSmartHint = useCallback(() => {
+    if (!currentWord || waitingForConfirmation) return;
+    const nextChar = currentWord[typedChars.length];
+    if (!nextChar) return;
+    setHintKey(nextChar);
+    if (soundEnabled) {
+      const spokenChar = nextChar === ' ' ? 'пробел' : nextChar;
+      speakRussianText(`Нажми букву ${spokenChar}`);
+    }
+  }, [currentWord, waitingForConfirmation, typedChars, soundEnabled]);
 
   // Track seen riddle indices in localStorage so riddles don't repeat until all 90 have been shown
   const seenRiddleIndicesRef = useRef<number[] | null>(null);
@@ -664,7 +685,19 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     } else if (category === 'CLEAN' || category === 'HOUSE') {
       action = 'bow';
       onUpdateStats(s => ({ ...s, clean: Math.min(100, Number((s.clean + STAT_PER_WORD).toFixed(1))) }));
-    } else if (category === 'LOVE' || category === 'COMMUNICATION' || category === 'EMOTIONS' || category === 'HAPPINESS') {
+    } else if (category === 'HAPPINESS') {
+      action = 'playing';
+      onUpdateStats(s => ({ 
+        ...s, 
+        happiness: Math.min(100, Number((s.happiness + STAT_PER_WORD).toFixed(1)))
+      }));
+    } else if (category === 'COMMUNICATION') {
+      action = 'talk';
+      onUpdateStats(s => ({ 
+        ...s, 
+        happiness: Math.min(100, Number((s.happiness + STAT_PER_WORD).toFixed(1)))
+      }));
+    } else if (category === 'LOVE' || category === 'EMOTIONS') {
       action = 'love';
       onUpdateStats(s => ({ 
         ...s, 
@@ -690,7 +723,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
 
     if (word === 'ТЫГЫДЫК') action = 'run';
-    if (word === 'МЯУ') action = 'shake';
+    if (word === 'МЯУ') action = 'talk';
 
     setCatAction(action);
   };
@@ -704,16 +737,23 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (upper === nextChar || (nextChar === ' ' && char === ' ')) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
+      setIsSmartHintVisible(false);
       const newTyped = typedChars + nextChar;
       setTypedChars(newTyped);
 
       if (newTyped === currentWord) {
         completeWord();
+      } else if (currentCategory !== 'HAPPINESS' && currentCategory !== 'COMMUNICATION' && activityType === 'standard') {
+        // Subtle micro-animation (blink) in response to user's typing action
+        setCatAction('blink');
+        setTimeout(() => {
+          setCatAction(prev => (prev === 'blink' ? 'idle' : prev));
+        }, 160);
       }
     } else {
       if (soundEnabled) playErrorTone();
     }
-  }, [waitingForConfirmation, currentWord, typedChars, soundEnabled, completeWord]);
+  }, [waitingForConfirmation, currentWord, typedChars, soundEnabled, completeWord, currentCategory, activityType]);
 
   // Audio recording
   const handleRecordToggle = useCallback(async () => {
@@ -1059,27 +1099,21 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                   type="button"
                   data-testid="cat-mailbox-envelope-btn"
                   onClick={handleOpenMailbox}
-                  className={`relative p-2 rounded-2xl transition transform active:scale-95 shadow-md flex items-center justify-center select-none cursor-pointer ${
+                  className={`relative p-1.5 rounded-2xl transition transform active:scale-95 shadow-md flex items-center justify-center select-none cursor-pointer ${
                     pendingLetter
-                      ? 'bg-amber-300/95 hover:bg-amber-400 text-amber-950 ring-4 ring-amber-200 animate-bounce'
+                      ? 'bg-amber-100/95 hover:bg-amber-200 text-amber-950 ring-2 ring-amber-300 animate-bounce'
                       : 'bg-white/90 hover:bg-white text-slate-400 border border-slate-200'
                   }`}
                   title={pendingLetter ? 'Есть новое письмо от котика! Нажми прочитать' : 'Почта пуста'}
                 >
                   <img
-                    src="/assets/cat/kitten/envelope.png"
+                    src={displayLevel === 'baby' ? '/assets/cat/baby/envelope.png' : '/assets/cat/kitten/envelope.png'}
                     alt="Почта котика"
                     draggable={false}
-                    className={`w-8 h-8 object-contain select-none pointer-events-none transition-opacity ${
-                      pendingLetter ? 'opacity-100 scale-105' : 'opacity-65 grayscale-[25%]'
+                    className={`w-10 h-10 object-contain select-none pointer-events-none transition-opacity ${
+                      pendingLetter ? 'opacity-100 scale-105' : 'opacity-55 grayscale-[35%]'
                     }`}
                   />
-
-                  {pendingLetter && (
-                    <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-pulse">
-                      1
-                    </span>
-                  )}
                 </button>
               </div>
 
@@ -1201,16 +1235,16 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                 currentWord.split('').map((char, index) => {
                   const isHiddenRiddleLetter =
                     activityType === 'riddle' && typedChars.length === 0 && index > 0 && char !== ' ';
-                  let colorClass = "text-slate-300";
-                  if (index < typedChars.length) colorClass = "text-emerald-500";
-                  else if (index === typedChars.length) colorClass = "text-slate-900 border-b-4 border-orange-400 animate-pulse";
+                  let colorClass = "text-slate-300 border-b-4 border-transparent";
+                  if (index < typedChars.length) colorClass = "text-emerald-500 border-b-4 border-transparent";
+                  else if (index === typedChars.length) colorClass = "text-slate-900 border-b-4 border-orange-400";
                   const displayedChar = char === ' ' ? '\u00A0' : isHiddenRiddleLetter ? '•' : char;
                   return (
                     <span
                       key={index}
                       data-testid={`classic-word-char-${index}`}
                       translate="no"
-                      className={`notranslate inline-block px-[1px] ${colorClass} transition-all duration-200`}
+                      className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-100`}
                     >
                       {displayedChar}
                     </span>
@@ -1240,6 +1274,27 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                   <Volume2 className="w-6 h-6" />
                 </button>
               )
+            )}
+          </div>
+
+          {/* Smart Hint Button slot — appears smoothly after 2 seconds of user inactivity */}
+          <div className="min-h-[34px] mt-2 flex items-center justify-center">
+            {isSmartHintVisible && !waitingForConfirmation && expectedChar && (
+              <button
+                type="button"
+                data-testid="smart-hint-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleActivateSmartHint}
+                className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
+                title="Показать подсказку на клавиатуре"
+              >
+                <span>💡</span>
+                <span>
+                  {hintKey
+                    ? `Подсказка: нажми «${expectedChar === ' ' ? 'ПРОБЕЛ' : expectedChar}»`
+                    : 'Подсказать следующую букву'}
+                </span>
+              </button>
             )}
           </div>
 
@@ -1361,7 +1416,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               </h3>
               <input
                 type="text"
-                autoFocus
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 value={customInputValue}
                 onChange={(e) => setCustomInputValue(e.target.value)}
                 placeholder="СЛОВО ИЛИ ФРАЗА"

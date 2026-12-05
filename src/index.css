@@ -86,92 +86,151 @@
   }
 }
 
-@keyframes kitten-jump-arc {
+@keyframes reward-pop-in {
   0% {
-    transform: translateY(0px) translateX(0px) scale(1.05, 0.94);
+    opacity: 0;
+    transform: scale(0.6);
   }
-  15% {
-    transform: translateY(-14px) translateX(4px) scale(0.97, 1.04);
-  }
-  45% {
-    transform: translateY(-40px) translateX(10px) scale(1.02, 1.02);
-  }
-  70% {
-    transform: translateY(-18px) translateX(6px) scale(0.99, 1.02);
-  }
-  88% {
-    transform: translateY(2px) translateX(0px) scale(1.05, 0.94);
+  65% {
+    opacity: 1;
+    transform: scale(1.1);
   }
   100% {
-    transform: translateY(0px) translateX(0px) scale(1, 1);
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-reward-pop-in {
+  animation: reward-pop-in 0.38s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+@keyframes kitten-jump-arc {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1, 1) rotate(0deg);
+    animation-timing-function: ease-out;
+  }
+  14% {
+    transform: translate3d(0, 4px, 0) scale(1.06, 0.92) rotate(-2deg);
+    animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+  48% {
+    transform: translate3d(10px, -34px, 0) scale(0.97, 1.05) rotate(4deg);
+    animation-timing-function: cubic-bezier(0.55, 0.06, 0.68, 0.19);
+  }
+  82% {
+    transform: translate3d(4px, 3px, 0) scale(1.05, 0.94) rotate(-1deg);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1) rotate(0deg);
+  }
+}
+
+@keyframes kitten-shadow-jump-arc {
+  0% {
+    transform: scale(1, 1);
+    opacity: 0.8;
+    animation-timing-function: ease-out;
+  }
+  14% {
+    transform: scale(1.08, 1.04);
+    opacity: 0.88;
+    animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+  48% {
+    transform: scale(0.58, 0.65);
+    opacity: 0.32;
+    animation-timing-function: cubic-bezier(0.55, 0.06, 0.68, 0.19);
+  }
+  82% {
+    transform: scale(1.06, 1.03);
+    opacity: 0.85;
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: scale(1, 1);
+    opacity: 0.8;
   }
 }
 
 @keyframes kitten-playing-rock {
   0%, 100% {
-    transform: translateX(0px) translateY(0px) rotate(0deg);
+    transform: translate3d(0px, 0px, 0) rotate(0deg);
   }
   25% {
-    transform: translateX(-6px) translateY(-5px) rotate(-3deg);
+    transform: translate3d(-6px, -5px, 0) rotate(-3deg);
   }
   50% {
-    transform: translateX(2px) translateY(1px) rotate(1deg) scale(1.02, 0.98);
+    transform: translate3d(2px, 1px, 0) rotate(1deg) scale(1.02, 0.98);
   }
   75% {
-    transform: translateX(7px) translateY(-6px) rotate(3.5deg);
+    transform: translate3d(7px, -6px, 0) rotate(3.5deg);
   }
 }
 
 @keyframes kitten-smart-nod {
   0%, 100% {
-    transform: translateY(0px) rotate(0deg) scale(1, 1);
+    transform: translate3d(0px, 0px, 0) rotate(0deg) scale(1, 1);
   }
   50% {
-    transform: translateY(-3px) rotate(-1.5deg) scale(1.02, 0.985);
+    transform: translate3d(0px, -3px, 0) rotate(-1.5deg) scale(1.02, 0.985);
   }
 }
 
 @keyframes kitten-magic-float {
   0%, 100% {
-    transform: translateY(0px) rotate(-1.5deg) scale(1);
-    filter: drop-shadow(0 8px 14px rgba(245, 158, 11, 0.35));
+    transform: translate3d(0px, 0px, 0) rotate(-1.5deg) scale(1);
   }
   50% {
-    transform: translateY(-11px) rotate(1.5deg) scale(1.03);
-    filter: drop-shadow(0 14px 22px rgba(250, 204, 21, 0.65)) drop-shadow(0 0 12px rgba(168, 85, 247, 0.45));
+    transform: translate3d(0px, -11px, 0) rotate(1.5deg) scale(1.03);
   }
 }
 
 .kitten-sprite-idle {
   animation: kitten-breathe-idle 2.8s ease-in-out infinite;
   transform-origin: center bottom;
+  will-change: transform;
 }
 .kitten-sprite-love {
   animation: kitten-love-bounce 1.2s ease-in-out infinite;
   transform-origin: center bottom;
+  will-change: transform;
 }
 .kitten-sprite-sleeping {
   animation: kitten-sleep-breathe 3.6s ease-in-out infinite;
   transform-origin: center bottom;
+  will-change: transform;
 }
 .kitten-sprite-eating {
   animation: kitten-eating-nom 0.75s ease-in-out infinite;
   transform-origin: center bottom;
+  will-change: transform;
 }
 .kitten-sprite-jump {
-  animation: kitten-jump-arc 0.95s cubic-bezier(0.25, 0.8, 0.35, 1) infinite;
+  animation: kitten-jump-arc 1.02s linear infinite;
   transform-origin: center bottom;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+.kitten-shadow-jump {
+  animation: kitten-shadow-jump-arc 1.02s linear infinite;
+  transform-origin: center center;
+  will-change: transform, opacity;
 }
 .kitten-sprite-playing {
   animation: kitten-playing-rock 1.15s ease-in-out infinite;
   transform-origin: center bottom;
+  will-change: transform;
 }
 .kitten-sprite-smart {
   animation: kitten-smart-nod 2.4s ease-in-out infinite;
   transform-origin: center bottom;
+  will-change: transform;
 }
 .kitten-sprite-magic {
   animation: kitten-magic-float 2.1s ease-in-out infinite;
   transform-origin: center center;
+  will-change: transform;
 }
 

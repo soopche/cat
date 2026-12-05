@@ -1031,10 +1031,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           </div>
         </div>
 
-        {/* Center: Cat + Speech Bubble + Cute Envelope in the Corner */}
+        {/* Center: Cat + Speech Bubble + Cute Envelope Far Right Above Speech Bubble */}
         <div className="w-full flex flex-col md:flex-row items-center justify-center gap-6 my-1 relative">
           
-          {/* Cat Avatar with adjacent Mailbox Envelope */}
+          {/* Cat Avatar */}
           <div className="relative flex items-center justify-center">
             <CatAvatar
               mood={stats.happiness > 50 ? 'happy' : 'sad'}
@@ -1042,74 +1042,78 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               stage={displayLevel}
               currentWord={currentWord}
               category={currentCategory}
+              hideWordEmoji={activityType === 'riddle' && typedChars.length === 0 && !waitingForConfirmation}
+              emojiOverride={activityType === 'riddle' ? activeRiddle?.emoji : undefined}
             />
-
-            {/* Cute Mailbox Envelope positioned cleanly above-right of the cat's ears */}
-            <div
-              data-testid="cat-mailbox-envelope-container"
-              className="absolute top-1 -right-4 sm:top-0 sm:-right-6 z-20"
-            >
-              <button
-                type="button"
-                data-testid="cat-mailbox-envelope-btn"
-                onClick={handleOpenMailbox}
-                className={`relative p-2 rounded-2xl transition transform active:scale-95 shadow-md flex items-center justify-center select-none ${
-                  pendingLetter
-                    ? 'bg-amber-300/95 hover:bg-amber-400 text-amber-950 ring-4 ring-amber-200 animate-bounce'
-                    : 'bg-white/90 hover:bg-white text-slate-400 border border-slate-200'
-                }`}
-                title={pendingLetter ? 'Есть новое письмо от котика! Нажми прочитать' : 'Почта пуста'}
-              >
-                <img
-                  src="/assets/cat/kitten/envelope.png"
-                  alt="Почта котика"
-                  draggable={false}
-                  className={`w-8 h-8 object-contain select-none pointer-events-none transition-opacity ${
-                    pendingLetter ? 'opacity-100 scale-105' : 'opacity-65 grayscale-[25%]'
-                  }`}
-                />
-
-                {pendingLetter && (
-                  <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-pulse">
-                    1
-                  </span>
-                )}
-              </button>
-            </div>
           </div>
 
-          {/* Speech bubble & 3 Quick Action Buttons: Sport, Math, Riddles */}
+          {/* Speech bubble + Mailbox Envelope Above + 3 Quick Action Buttons: Sport, Math, Riddles */}
           <div className="flex items-center gap-2.5">
-            <div className="bg-white rounded-3xl p-5 shadow-lg border-2 border-orange-100 max-w-xs relative flex flex-col justify-between min-h-[90px]">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-xs font-extrabold uppercase text-orange-500 flex items-center gap-1">
-                    {activityType === 'sport' ? '🏃 Спорт!' : activityType === 'riddle' ? '🧩 Загадка!' : activityType === 'math' || isQuizMode ? '🧮 Математика!' : 'Мяу!'}
-                  </span>
-                  {isDoubleXp && (
-                    <span className="text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-0.5 rounded-full animate-bounce">
-                      2x ОПЫТ!
+            <div className="flex flex-col items-end gap-1.5">
+              {/* Cute Mailbox Envelope positioned far right, cleanly above the cat's speech bubble */}
+              <div
+                data-testid="cat-mailbox-envelope-container"
+                className="z-30 mr-2"
+              >
+                <button
+                  type="button"
+                  data-testid="cat-mailbox-envelope-btn"
+                  onClick={handleOpenMailbox}
+                  className={`relative p-2 rounded-2xl transition transform active:scale-95 shadow-md flex items-center justify-center select-none cursor-pointer ${
+                    pendingLetter
+                      ? 'bg-amber-300/95 hover:bg-amber-400 text-amber-950 ring-4 ring-amber-200 animate-bounce'
+                      : 'bg-white/90 hover:bg-white text-slate-400 border border-slate-200'
+                  }`}
+                  title={pendingLetter ? 'Есть новое письмо от котика! Нажми прочитать' : 'Почта пуста'}
+                >
+                  <img
+                    src="/assets/cat/kitten/envelope.png"
+                    alt="Почта котика"
+                    draggable={false}
+                    className={`w-8 h-8 object-contain select-none pointer-events-none transition-opacity ${
+                      pendingLetter ? 'opacity-100 scale-105' : 'opacity-65 grayscale-[25%]'
+                    }`}
+                  />
+
+                  {pendingLetter && (
+                    <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-pulse">
+                      1
                     </span>
                   )}
-                </div>
-                {soundEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => playCustomOrSpeech(message)}
-                    className="p-1 text-slate-400 hover:text-orange-600 rounded-lg transition ml-auto"
-                    title="Озвучить котика (Alt + 2)"
-                  >
-                    <Volume2 className="w-4 h-4" />
-                  </button>
-                )}
+                </button>
               </div>
-              <p className="text-slate-700 text-sm font-medium leading-snug">
-                {message}
-              </p>
+
+              <div className="bg-white rounded-3xl p-5 shadow-lg border-2 border-orange-100 max-w-xs relative flex flex-col justify-between min-h-[90px]">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-extrabold uppercase text-orange-500 flex items-center gap-1">
+                      {activityType === 'sport' ? '🏃 Спорт!' : activityType === 'riddle' ? '🧩 Загадка!' : activityType === 'math' || isQuizMode ? '🧮 Математика!' : 'Мяу!'}
+                    </span>
+                    {isDoubleXp && (
+                      <span className="text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-0.5 rounded-full animate-bounce">
+                        2x ОПЫТ!
+                      </span>
+                    )}
+                  </div>
+                  {soundEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => playCustomOrSpeech(message)}
+                      className="p-1 text-slate-400 hover:text-orange-600 rounded-lg transition ml-auto"
+                      title="Озвучить котика (Alt + 2)"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <p className="text-slate-700 text-sm font-medium leading-snug">
+                  {message}
+                </p>
+              </div>
             </div>
 
             {/* 3 Quick Action Buttons (clean icon-only with tooltips: спорт, математика, загадки) */}
-            <div className="flex flex-col gap-2 self-center">
+            <div className="flex flex-col gap-2 self-end mb-1">
               <button
                 type="button"
                 onClick={triggerSport}
@@ -1171,6 +1175,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             {/* Restart Word from beginning (Alt+4) */}
             <button
               type="button"
+              data-testid="classic-restart-word-btn"
               onClick={() => {
                 setTypedChars('');
                 setHintKey(null);
@@ -1183,19 +1188,31 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </button>
 
             {/* Word Display */}
-            <div translate="no" className="notranslate text-4xl sm:text-6xl font-mono font-black tracking-widest text-center select-none">
+            <div
+              data-testid="classic-word-display"
+              translate="no"
+              className="notranslate text-4xl sm:text-6xl font-mono font-black tracking-widest text-center select-none"
+            >
               {waitingForConfirmation ? (
                 <span translate="no" className="notranslate text-emerald-500 animate-fade-in-up tracking-wider">
                   {formatSyllables(currentWord)}
                 </span>
               ) : (
                 currentWord.split('').map((char, index) => {
+                  const isHiddenRiddleLetter =
+                    activityType === 'riddle' && typedChars.length === 0 && index > 0 && char !== ' ';
                   let colorClass = "text-slate-300";
                   if (index < typedChars.length) colorClass = "text-emerald-500";
                   else if (index === typedChars.length) colorClass = "text-slate-900 border-b-4 border-orange-400 animate-pulse";
+                  const displayedChar = char === ' ' ? '\u00A0' : isHiddenRiddleLetter ? '•' : char;
                   return (
-                    <span key={index} translate="no" className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-150`}>
-                      {char === ' ' ? '\u00A0' : char}
+                    <span
+                      key={index}
+                      data-testid={`classic-word-char-${index}`}
+                      translate="no"
+                      className={`notranslate inline-block px-[1px] ${colorClass} transition-all duration-200`}
+                    >
+                      {displayedChar}
                     </span>
                   );
                 })

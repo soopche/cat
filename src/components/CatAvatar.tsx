@@ -59,6 +59,8 @@ interface CatAvatarProps {
   currentWord?: string;
   category?: string;
   scaleOverride?: number;
+  hideWordEmoji?: boolean;
+  emojiOverride?: string;
 }
 
 export const CatAvatar: React.FC<CatAvatarProps> = ({
@@ -66,10 +68,12 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
   stage,
   currentWord = '',
   category = '',
-  scaleOverride
+  scaleOverride,
+  hideWordEmoji = false,
+  emojiOverride,
 }) => {
-  const showEmoji = action !== 'idle' && category !== 'QUIZ';
-  const activeEmoji = showEmoji ? (WORD_EMOJIS[currentWord] || '') : '';
+  const showEmoji = action !== 'idle' && category !== 'QUIZ' && !hideWordEmoji;
+  const activeEmoji = showEmoji ? (emojiOverride || WORD_EMOJIS[currentWord] || '') : '';
   const useIllustratedKitten = ENABLE_ILLUSTRATED_KITTEN_TEST && stage === 'kitten';
   const [isAutoBlinking, setIsAutoBlinking] = useState(false);
 
@@ -140,23 +144,32 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
 
   if (useIllustratedKitten) {
     const { src: spriteSrc, animClass: spriteAnimClass } = getKittenSpriteConfig(action, isAutoBlinking);
-    const isAirborne = action === 'jump' || action === 'spin' || action === 'magic';
+    const isJumping = action === 'jump' || action === 'spin';
+    const isMagic = action === 'magic';
 
     return (
       <div
         data-testid="kitten-illustrated-container"
-        className="relative transition-transform duration-300 select-none flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64"
+        className="relative select-none flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64"
         style={{ transform: `scale(${finalScale})` }}
       >
-        {/* Soft elliptical shadow under the paws */}
+        {/* Soft elliptical shadow under the paws — animated strictly via transform & opacity */}
         <div
           data-testid="kitten-sprite-shadow"
-          className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-amber-950/20 blur-[3px] pointer-events-none transition-all duration-300 ${
-            isAirborne ? 'w-20 h-3 opacity-35 scale-70' : 'w-36 h-4.5 opacity-80 scale-100'
-          }`}
-        />
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
+        >
+          <div
+            className={`w-36 h-4.5 rounded-full bg-amber-950/20 blur-[3px] ${
+              isJumping
+                ? 'kitten-shadow-jump'
+                : isMagic
+                ? 'opacity-35 scale-70'
+                : 'opacity-80 scale-100'
+            }`}
+          />
+        </div>
 
-        {/* Illustrated Kitten Sprite */}
+        {/* Illustrated Kitten Sprite — GPU-accelerated transform without conflicting CSS transitions */}
         <img
           data-testid="kitten-illustrated-sprite"
           data-action={action}
@@ -164,13 +177,15 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
           src={spriteSrc}
           alt="Котёнок"
           draggable={false}
-          style={{ transition: 'opacity 0.15s ease-in-out' }}
           className={`relative z-10 w-full h-full object-contain select-none pointer-events-none drop-shadow-md ${spriteAnimClass}`}
         />
 
         {/* Floating word emoji bubble when active */}
         {activeEmoji && (
-          <div className="absolute top-2 right-2 z-20 w-12 h-12 rounded-full bg-white border-2 border-amber-300 shadow-md flex items-center justify-center text-2xl animate-bounce pointer-events-none select-none">
+          <div
+            data-testid="cat-word-emoji-bubble"
+            className="absolute top-2 right-2 z-20 w-12 h-12 rounded-full bg-white border-2 border-amber-300 shadow-md flex items-center justify-center text-2xl animate-reward-pop-in pointer-events-none select-none"
+          >
             {activeEmoji}
           </div>
         )}

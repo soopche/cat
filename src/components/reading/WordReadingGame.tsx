@@ -117,7 +117,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
 }) => {
   const [difficulty, setDifficulty] = useState<ReadingDifficulty>('easy');
   const [showSyllables, setShowSyllables] = useState<boolean>(true);
-  const [showEnglishHint, setShowEnglishHint] = useState<boolean>(true);
+  const [showEnglishHint, setShowEnglishHint] = useState<boolean>(false);
   const [autoListen, setAutoListen] = useState<boolean>(false);
 
   // Co-op Race state
@@ -1208,13 +1208,30 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
             <span>↻ Повтор (4)</span>
           </button>
 
-          {/* Center: Big Emoji + Target Word / Syllables + Optional English Hint */}
+          {/* Center: Big Emoji (Hidden until read) + Target Word / Syllables + Optional English Hint */}
           <div className="order-1 sm:order-2 flex flex-col items-center px-2 sm:px-4 min-w-[200px]">
-            <div
-              data-testid="reading-word-emoji"
-              className="text-5xl sm:text-7xl mb-2 select-none transition-transform duration-300 hover:scale-110"
-            >
-              {currentItem.emoji}
+            <div className="h-20 sm:h-24 mb-2 flex flex-col items-center justify-center select-none">
+              {evaluation?.status === 'correct' ? (
+                <div
+                  key={`emoji-${currentItem.id}-${wordIndex}`}
+                  data-testid="reading-word-emoji"
+                  className="text-5xl sm:text-7xl animate-reward-pop-in transition-transform duration-300 hover:scale-110"
+                >
+                  {currentItem.emoji}
+                </div>
+              ) : (
+                <div
+                  data-testid="reading-word-emoji-hidden"
+                  className="flex flex-col items-center justify-center gap-1"
+                >
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-teal-50/70 border border-dashed border-teal-300/80 flex items-center justify-center text-xl sm:text-2xl shadow-2xs">
+                    ✨
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-400">
+                    Прочитай, чтобы открыть картинку
+                  </span>
+                </div>
+              )}
             </div>
 
             <div
@@ -1224,10 +1241,10 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
               {displayedWordText}
             </div>
 
-            {lang === 'en' && currentItem.hint && showEnglishHint && (
+            {lang === 'en' && currentItem.hint && (showEnglishHint || evaluation?.status === 'correct') && (
               <div
                 data-testid="reading-word-hint"
-                className="text-sm sm:text-base font-bold text-indigo-600 mt-1.5"
+                className="text-sm sm:text-base font-bold text-indigo-600 mt-1.5 animate-fade-in"
               >
                 Перевод: <span className="text-slate-800">{currentItem.hint}</span>
               </div>

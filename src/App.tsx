@@ -2129,73 +2129,75 @@ export default function App() {
 
       {/* Main Hybrid App Layout (Collapsible Left Sidebar + Main Workspace Column) */}
       <div className="w-full max-w-[1440px] flex items-start gap-3">
-        <AppSidebar
-          isCollapsed={isSidebarCollapsed}
-          isMobileDrawerOpen={isMobileDrawerOpen}
-          onToggleCollapse={() => {
-            setIsSidebarCollapsed(prev => !prev);
-            if (isFocusMode) setIsFocusMode(false);
-          }}
-          onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
-          currentMode={currentMode}
-          activeReadingSubMode={requestedReadingSubMode}
-          onSelectMode={handleSelectMode}
-          user={user}
-          onLogin={handleGoogleLogin}
-          onLogout={handleGoogleLogout}
-          xp={xp}
-          level={level}
-          displayLevel={displayLevel}
-          onOpenGrowthWardrobe={() => setShowGrowthWardrobe(true)}
-          soundEnabled={soundEnabled}
-          onToggleSound={() => setSoundEnabled(!soundEnabled)}
-          onOpenLeaderboard={() => setShowLeaderboard(true)}
-          onOpenQuests={() => setShowQuestsModal(true)}
-          unclaimedQuestsCount={unclaimedQuestsCount}
-          onOpenHelp={() => setShowHelp(true)}
-          streakDays={streakDays}
-          isCoopOpen={isCoopOpen}
-          coopRoomCode={coopRoomCode}
-          coopPlayersCount={Math.max(1, coopPlayers.length)}
-          showGlobalChatTab={isCoopOpen && !isStudyRoomActive}
-          hasGlobalChatBadge={hasGlobalChatBadge}
-          onToggleCoop={() => {
-            if (isStudyOpen && !isStudyRoomActive) {
-              setIsStudyOpen(false);
-            }
-            if (isCoopOpen && !coopRoomCode) {
-              setIsCoopOpen(false);
-              setHasGlobalChatBadge(false);
-              if (currentMode === 'global_chat') {
-                setCurrentMode('classic_pet');
+        {!isFocusMode && (
+          <AppSidebar
+            isCollapsed={isSidebarCollapsed}
+            isMobileDrawerOpen={isMobileDrawerOpen}
+            onToggleCollapse={() => {
+              setIsSidebarCollapsed(prev => !prev);
+              if (isFocusMode) setIsFocusMode(false);
+            }}
+            onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
+            currentMode={currentMode}
+            activeReadingSubMode={requestedReadingSubMode}
+            onSelectMode={handleSelectMode}
+            user={user}
+            onLogin={handleGoogleLogin}
+            onLogout={handleGoogleLogout}
+            xp={xp}
+            level={level}
+            displayLevel={displayLevel}
+            onOpenGrowthWardrobe={() => setShowGrowthWardrobe(true)}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled(!soundEnabled)}
+            onOpenLeaderboard={() => setShowLeaderboard(true)}
+            onOpenQuests={() => setShowQuestsModal(true)}
+            unclaimedQuestsCount={unclaimedQuestsCount}
+            onOpenHelp={() => setShowHelp(true)}
+            streakDays={streakDays}
+            isCoopOpen={isCoopOpen}
+            coopRoomCode={coopRoomCode}
+            coopPlayersCount={Math.max(1, coopPlayers.length)}
+            showGlobalChatTab={isCoopOpen && !isStudyRoomActive}
+            hasGlobalChatBadge={hasGlobalChatBadge}
+            onToggleCoop={() => {
+              if (isStudyOpen && !isStudyRoomActive) {
+                setIsStudyOpen(false);
               }
-            } else {
-              setIsCoopOpen(true);
-              setIsCoopPanelCollapsed(false);
-              if (currentMode !== 'global_chat') {
-                setHasGlobalChatBadge(true);
+              if (isCoopOpen && !coopRoomCode) {
+                setIsCoopOpen(false);
+                setHasGlobalChatBadge(false);
+                if (currentMode === 'global_chat') {
+                  setCurrentMode('classic_pet');
+                }
+              } else {
+                setIsCoopOpen(true);
+                setIsCoopPanelCollapsed(false);
+                if (currentMode !== 'global_chat') {
+                  setHasGlobalChatBadge(true);
+                }
               }
-            }
-          }}
-          isStudyOpen={isStudyOpen}
-          studyRoomCode={coopRoomCode}
-          studyRole={roomRole}
-          onToggleStudy={() => {
-            if (isCoopOpen && !coopRoomCode) {
-              setIsCoopOpen(false);
-              setHasGlobalChatBadge(false);
-              if (currentMode === 'global_chat') {
-                setCurrentMode('classic_pet');
+            }}
+            isStudyOpen={isStudyOpen}
+            studyRoomCode={coopRoomCode}
+            studyRole={roomRole}
+            onToggleStudy={() => {
+              if (isCoopOpen && !coopRoomCode) {
+                setIsCoopOpen(false);
+                setHasGlobalChatBadge(false);
+                if (currentMode === 'global_chat') {
+                  setCurrentMode('classic_pet');
+                }
               }
-            }
-            if (isStudyOpen && !isStudyRoomActive) {
-              setIsStudyOpen(false);
-            } else {
-              setIsStudyOpen(true);
-              setIsStudyPanelCollapsed(false);
-            }
-          }}
-        />
+              if (isStudyOpen && !isStudyRoomActive) {
+                setIsStudyOpen(false);
+              } else {
+                setIsStudyOpen(true);
+                setIsStudyPanelCollapsed(false);
+              }
+            }}
+          />
+        )}
 
         {/* Right Main Content Column */}
         <div className="flex-1 min-w-0 flex flex-col items-center w-full">
@@ -2416,6 +2418,7 @@ export default function App() {
                 onSetKbScale={setKbScale}
                 isMobileMode={isMobileMode}
                 onToggleMobileMode={() => setIsMobileMode(!isMobileMode)}
+                isFocusMode={isFocusMode}
                 isRewardMode={isRewardMode}
                 onWordCompleted={handleWordCompletedInAnyMode}
                 onSpeedTextCompleted={handleSpeedTextCompleted}

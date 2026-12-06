@@ -142,6 +142,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const lastLetterTimeRef = useRef<number>(0);
 
   const wordStartTimeRef = useRef<number>(Date.now());
+  const typedCharsRef = useRef<string>('');
+  typedCharsRef.current = typedChars;
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
@@ -730,15 +732,23 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
   const handleCharInput = useCallback((char: string) => {
     if (waitingForConfirmation || !currentWord) return;
+    const activeTyped = typedCharsRef.current;
+    if (activeTyped.length >= currentWord.length) return;
 
-    const nextChar = currentWord[typedChars.length];
+    const nextChar = currentWord[activeTyped.length];
     const upper = char.toUpperCase();
 
-    if (upper === nextChar || (nextChar === ' ' && char === ' ')) {
+    if (
+      upper === nextChar ||
+      (upper === 'Е' && nextChar === 'Ё') ||
+      (upper === 'Ё' && nextChar === 'Е') ||
+      (nextChar === ' ' && char === ' ')
+    ) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
       setIsSmartHintVisible(false);
-      const newTyped = typedChars + nextChar;
+      const newTyped = activeTyped + nextChar;
+      typedCharsRef.current = newTyped;
       setTypedChars(newTyped);
 
       if (newTyped === currentWord) {
@@ -753,7 +763,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     } else {
       if (soundEnabled) playErrorTone();
     }
-  }, [waitingForConfirmation, currentWord, typedChars, soundEnabled, completeWord, currentCategory, activityType]);
+  }, [waitingForConfirmation, currentWord, soundEnabled, completeWord, currentCategory, activityType]);
 
   // Audio recording
   const handleRecordToggle = useCallback(async () => {
@@ -1277,25 +1287,29 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             )}
           </div>
 
-          {/* Smart Hint Button slot — appears smoothly after 2 seconds of user inactivity */}
-          <div className="min-h-[34px] mt-2 flex items-center justify-center">
-            {isSmartHintVisible && !waitingForConfirmation && expectedChar && (
-              <button
-                type="button"
-                data-testid="smart-hint-btn"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleActivateSmartHint}
-                className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
-                title="Показать подсказку на клавиатуре"
-              >
-                <span>💡</span>
-                <span>
-                  {hintKey
-                    ? `Подсказка: нажми «${expectedChar === ' ' ? 'ПРОБЕЛ' : expectedChar}»`
-                    : 'Подсказать следующую букву'}
-                </span>
-              </button>
-            )}
+          {/* Smart Hint Button slot — permanently reserved height, toggled via opacity/visibility after 2s */}
+          <div data-testid="smart-hint-slot" className="h-9 min-h-[36px] mt-1.5 flex items-center justify-center">
+            <button
+              type="button"
+              data-testid="smart-hint-btn"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleActivateSmartHint}
+              tabIndex={isSmartHintVisible && !waitingForConfirmation && expectedChar ? 0 : -1}
+              aria-hidden={!(isSmartHintVisible && !waitingForConfirmation && expectedChar)}
+              className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-opacity duration-300 cursor-pointer active:scale-95 ${
+                isSmartHintVisible && !waitingForConfirmation && expectedChar
+                  ? 'opacity-100 visible pointer-events-auto'
+                  : 'opacity-0 invisible pointer-events-none'
+              }`}
+              title="Показать подсказку на клавиатуре"
+            >
+              <span>💡</span>
+              <span>
+                {hintKey && expectedChar
+                  ? `Подсказка: нажми «${expectedChar === ' ' ? 'ПРОБЕЛ' : expectedChar}»`
+                  : 'Подсказать следующую букву'}
+              </span>
+            </button>
           </div>
 
           {/* Quick finish button for physical sport exercises */}

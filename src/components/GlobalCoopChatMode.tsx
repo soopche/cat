@@ -397,6 +397,7 @@ export const GlobalCoopChatMode: React.FC<GlobalCoopChatModeProps> = ({
         <input
           ref={inputRef}
           type="text"
+          inputMode={isMobileMode ? 'none' : 'text'}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"

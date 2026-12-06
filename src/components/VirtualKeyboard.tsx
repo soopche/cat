@@ -1,5 +1,5 @@
-import React from 'react';
-import { ZoomIn, ZoomOut, Smartphone } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { ZoomIn, ZoomOut, Smartphone, Lightbulb } from 'lucide-react';
 
 const KEYBOARD_LAYOUT = [
   ['Ё', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='],
@@ -29,20 +29,47 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   onSetKbScale,
   disabled = false
 }) => {
-  const getKeyProps = (char: string) => {
-    const isHint = hintKey === char;
+  // Blue target-key highlight is OFF by default; user can toggle it with the compact "Буква" button
+  const [isBlueHighlightEnabled, setIsBlueHighlightEnabled] = useState<boolean>(false);
+  const lastPointerFireTimeRef = useRef<number>(0);
 
-    let baseClass =
-      "m-0.5 rounded-xl font-bold flex items-center justify-center transition-colors duration-150 select-none border-b-4 ";
+  const expectedUpper =
+    currentExpectedChar === '\u00A0'
+      ? ' '
+      : currentExpectedChar
+      ? currentExpectedChar.toUpperCase()
+      : undefined;
+  const hintUpper =
+    hintKey === '\u00A0'
+      ? ' '
+      : hintKey
+      ? hintKey.toUpperCase()
+      : undefined;
+
+  const triggerVirtualKey = (char: string) => {
+    if (!isMobileMode || disabled) return;
+    onKeyPress(char);
+  };
+
+  const getKeyProps = (char: string) => {
+    const isHint = Boolean(hintUpper && hintUpper === char);
+    const isBlueTarget = Boolean(
+      isBlueHighlightEnabled && expectedUpper && expectedUpper === char
+    );
+
+    const baseClass =
+      "m-0.5 rounded-xl font-bold flex items-center justify-center transition-colors duration-100 select-none border-b-4 touch-manipulation ";
 
     let colorClass = "bg-white text-slate-700 border-slate-300 shadow-sm ";
 
     if (disabled) {
       colorClass = "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed ";
+    } else if (isBlueTarget) {
+      colorClass = "bg-sky-500 text-white border-sky-700 ring-2 ring-sky-300 shadow-md ";
     } else if (isHint) {
-      colorClass = "bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 scale-105 animate-pulse shadow-md ";
+      colorClass = "bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 shadow-md ";
     } else if (isMobileMode) {
-      colorClass = "bg-white text-slate-700 border-slate-300 hover:bg-amber-50 active:scale-95 active:border-b ";
+      colorClass = "bg-white text-slate-700 border-slate-300 hover:bg-amber-50 active:scale-95 ";
     }
 
     const sizeStyle = {
@@ -53,21 +80,25 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
 
     return {
       className: baseClass + colorClass + (isMobileMode && !disabled ? "cursor-pointer" : "cursor-default"),
-      style: sizeStyle
+      style: sizeStyle,
+      isBlueTarget,
+      isHint
     };
   };
 
-  const isSpaceHint = hintKey === ' ';
+  const isSpaceHint = hintUpper === ' ';
+  const isSpaceBlueTarget = Boolean(isBlueHighlightEnabled && expectedUpper === ' ');
 
   return (
     <div className="w-full max-w-4xl flex flex-col items-center">
-      {/* Zoom and mobile controls toolbar */}
-      <div className="w-full flex items-center justify-between px-2 mb-1.5 text-xs text-slate-500">
-        <div className="flex items-center gap-2">
+      {/* Zoom, mobile input, and blue letter-highlight controls toolbar */}
+      <div className="w-full flex items-center justify-between px-2 mb-1.5 text-xs text-slate-500 flex-wrap gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
+            data-testid="toggle-mobile-input-btn"
             onClick={onToggleMobileMode}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium transition ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium transition cursor-pointer ${
               isMobileMode
                 ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -76,6 +107,23 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
           >
             <Smartphone className="w-3.5 h-3.5" />
             <span>Экранный ввод: {isMobileMode ? 'ВКЛ' : 'ВЫКЛ'}</span>
+          </button>
+
+          {/* Compact blue letter-highlight toggle right next to 'Экранный ввод' */}
+          <button
+            type="button"
+            data-testid="toggle-key-highlight-btn"
+            aria-pressed={isBlueHighlightEnabled}
+            onClick={() => setIsBlueHighlightEnabled(prev => !prev)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium transition cursor-pointer ${
+              isBlueHighlightEnabled
+                ? 'bg-sky-500 text-white border-sky-600 shadow-sm ring-2 ring-sky-200'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+            title="Подсвечивать синим цветом текущую нужную букву на клавиатуре"
+          >
+            <Lightbulb className="w-3.5 h-3.5" />
+            <span>Буква</span>
           </button>
         </div>
 
@@ -113,18 +161,22 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
                 <button
                   key={char}
                   type="button"
+                  data-testid={`vk-key-${char}`}
+                  data-blue-highlighted={kProps.isBlueTarget ? 'true' : 'false'}
                   tabIndex={-1}
                   disabled={disabled}
                   className={kProps.className}
                   style={kProps.style}
                   onPointerDown={(e) => {
-                    // Prevent button focus from stealing or triggering mobile OS keyboard transitions
                     e.preventDefault();
+                    if (e.button !== 0 && e.pointerType === 'mouse') return;
+                    lastPointerFireTimeRef.current = Date.now();
+                    triggerVirtualKey(char);
                   }}
                   onClick={() => {
-                    if (isMobileMode && !disabled) {
-                      onKeyPress(char);
-                    }
+                    // Fallback for synthetic/programmatic clicks that did not trigger onPointerDown
+                    if (Date.now() - lastPointerFireTimeRef.current < 350) return;
+                    triggerVirtualKey(char);
                   }}
                 >
                   {char}
@@ -138,21 +190,27 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
         <div className="flex justify-center mt-1 w-full">
           <button
             type="button"
+            data-testid="vk-key-SPACE"
+            data-blue-highlighted={isSpaceBlueTarget ? 'true' : 'false'}
             tabIndex={-1}
             disabled={disabled}
             onPointerDown={(e) => {
               e.preventDefault();
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              lastPointerFireTimeRef.current = Date.now();
+              triggerVirtualKey(' ');
             }}
             onClick={() => {
-              if (isMobileMode && !disabled) {
-                onKeyPress(' ');
-              }
+              if (Date.now() - lastPointerFireTimeRef.current < 350) return;
+              triggerVirtualKey(' ');
             }}
-            className={`rounded-xl font-bold flex items-center justify-center transition-colors duration-150 select-none border-b-4 ${
+            className={`rounded-xl font-bold flex items-center justify-center transition-colors duration-100 select-none border-b-4 touch-manipulation ${
               disabled
                 ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                : isSpaceBlueTarget
+                ? 'bg-sky-500 text-white border-sky-700 ring-2 ring-sky-300 shadow-md'
                 : isSpaceHint
-                ? 'bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 scale-105 animate-pulse shadow-md'
+                ? 'bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 shadow-md'
                 : 'bg-white text-slate-500 border-slate-300 shadow-sm hover:bg-amber-50'
             } ${isMobileMode && !disabled ? 'cursor-pointer active:scale-95' : 'cursor-default'}`}
             style={{

@@ -116,6 +116,55 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
   const showStudyControls =
     isStudyRoomActive && (studyRole === 'teacher' || studyRole === 'student');
 
+  if (isFocusMode) {
+    return (
+      <div
+        data-testid="focus-mode-floating-bar"
+        className="w-full max-w-7xl flex items-center justify-end gap-2 mb-1 px-1"
+      >
+        {showStudyControls && (
+          <button
+            type="button"
+            data-testid="top-study-mic-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleStudyMic();
+            }}
+            className={`min-h-[34px] px-2.5 py-1 rounded-xl font-black text-xs transition flex items-center gap-1.5 shadow-xs active:scale-95 touch-manipulation cursor-pointer ${
+              isMicTalking
+                ? 'bg-rose-600 hover:bg-rose-700 text-white ring-2 ring-rose-300 animate-pulse'
+                : 'bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-500/40'
+            }`}
+            title="Включить или выключить микрофон связи с учителем/учеником (Alt + 3)"
+          >
+            {isMicTalking ? (
+              <>
+                <Mic className="w-3.5 h-3.5 animate-bounce shrink-0" />
+                <span>🔴 В эфире</span>
+              </>
+            ) : (
+              <>
+                <MicOff className="w-3.5 h-3.5 shrink-0" />
+                <span>🎤 Говорить</span>
+              </>
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="top-focus-mode-btn"
+          onClick={onToggleFocusMode}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-black bg-teal-600/90 hover:bg-teal-700 text-white border border-teal-700 shadow-xs transition active:scale-95 cursor-pointer"
+          title="Выйти из режима фокуса и вернуть верхнюю шапку (Escape)"
+        >
+          <Maximize2 className="w-3 h-3" />
+          <span>🎯 Фокус: ВКЛ (выйти)</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <header
       data-testid="top-focus-bar"

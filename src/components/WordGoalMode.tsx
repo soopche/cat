@@ -639,10 +639,12 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
 
   return (
     <div translate="no" className="notranslate w-full max-w-5xl flex flex-col items-center gap-3">
-      {/* Hidden IME fallback input for Android tablets */}
+      {/* Hidden IME fallback input for Android tablets (strictly inputMode="none" and readOnly) */}
       <input
         ref={tabletInputRef}
         type="text"
+        inputMode="none"
+        readOnly
         value=""
         onChange={handleTabletInputChange}
         autoComplete="off"
@@ -914,23 +916,30 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
               <Volume2 className="w-4 h-4 text-emerald-600" />
               <span>Озвучить слово (Alt + 1)</span>
             </button>
+          </div>
 
-            {isSmartHintVisible && racePhase === 'racing' && expectedChar && (
-              <button
-                type="button"
-                data-testid="smart-hint-btn"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleActivateSmartHint}
-                className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
-              >
-                <span>💡</span>
-                <span>
-                  {hintKey
-                    ? `Подсказка: «${expectedChar}»`
-                    : 'Подсказать'}
-                </span>
-              </button>
-            )}
+          {/* Permanent fixed-height Smart Hint slot under the word so keyboard never shifts */}
+          <div data-testid="smart-hint-slot" className="h-9 min-h-[36px] mt-1.5 flex items-center justify-center">
+            <button
+              type="button"
+              data-testid="smart-hint-btn"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleActivateSmartHint}
+              tabIndex={isSmartHintVisible && racePhase === 'racing' && expectedChar ? 0 : -1}
+              aria-hidden={!(isSmartHintVisible && racePhase === 'racing' && expectedChar)}
+              className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-opacity duration-300 cursor-pointer active:scale-95 ${
+                isSmartHintVisible && racePhase === 'racing' && expectedChar
+                  ? 'opacity-100 visible pointer-events-auto'
+                  : 'opacity-0 invisible pointer-events-none'
+              }`}
+            >
+              <span>💡</span>
+              <span>
+                {hintKey && expectedChar
+                  ? `Подсказка: «${expectedChar}»`
+                  : 'Подсказать'}
+              </span>
+            </button>
           </div>
         </div>
       )}

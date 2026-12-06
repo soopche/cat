@@ -665,6 +665,7 @@ export const CatChatMode: React.FC<CatChatModeProps> = ({
         <input
           ref={inputRef}
           type="text"
+          inputMode={isMobileMode ? 'none' : 'text'}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"

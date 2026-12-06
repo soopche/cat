@@ -10,7 +10,11 @@ import {
   Play, 
   FileText,
   Users,
-  Crown
+  Crown,
+  Eye,
+  EyeOff,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 import { PRESET_STORIES } from '../data/words';
 import { VirtualKeyboard } from './VirtualKeyboard';
@@ -39,6 +43,7 @@ interface SpeedTextModeProps {
   onSetKbScale: (s: number) => void;
   isMobileMode: boolean;
   onToggleMobileMode: () => void;
+  isFocusMode?: boolean;
   isRewardMode?: boolean;
   onWordCompleted?: (wordsCount?: number, charLength?: number) => void;
   onSpeedTextCompleted?: (wpm: number, accuracy: number) => void;
@@ -76,6 +81,7 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   onSetKbScale,
   isMobileMode,
   onToggleMobileMode,
+  isFocusMode = false,
   onWordCompleted,
   onSpeedTextCompleted,
   isCoopRoomActive = false,
@@ -102,6 +108,8 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   const [hasSaved, setHasSaved] = useState<boolean>(false);
   const [hintKey, setHintKey] = useState<string | null>(null);
   const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
+  const [isStorySelectorCollapsed, setIsStorySelectorCollapsed] = useState<boolean>(false);
+  const [isStatsVisible, setIsStatsVisible] = useState<boolean>(true);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
   const [countdownValue, setCountdownValue] = useState<number>(3);
 
@@ -402,17 +410,20 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     const expectedChar = targetText[currentTyped.length];
     if (expectedChar === undefined) return;
 
-    // Allow matching exact char, or 'е'/'ё' equivalence on tablet keyboards that lack dedicated 'ё'
-    const normalizedInput = char === '\u00A0' ? ' ' : char;
-    const normalizedExpected = expectedChar === '\u00A0' ? ' ' : expectedChar;
+    // Compare case-insensitively (.toLowerCase()) so on-screen VirtualKeyboard uppercase keys
+    // match both uppercase ('Х') and lowercase ('р', 'а'...) characters in the story, plus 'е'/'ё' equivalence
+    const normalizedInput = (char === '\u00A0' ? ' ' : char).toLowerCase();
+    const normalizedExpected = (expectedChar === '\u00A0' ? ' ' : expectedChar).toLowerCase();
     const isYoEquivalent =
       (normalizedExpected === 'ё' && normalizedInput === 'е') ||
-      (normalizedExpected === 'Ё' && normalizedInput === 'Е');
+      (normalizedExpected === 'е' && normalizedInput === 'ё');
 
     const match = normalizedInput === normalizedExpected || isYoEquivalent;
 
     if (match) {
       if (soundEnabled) playCorrectBeep();
+      setHintKey(null);
+      setIsSmartHintVisible(false);
       const nextTyped = currentTyped + expectedChar;
       typedTextRef.current = nextTyped;
       setTypedText(nextTyped);
@@ -651,10 +662,12 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         className="hidden"
       />
 
-      {/* Hidden IME fallback input for Android tablets */}
+      {/* Hidden IME fallback input — strictly inputMode="none" and readOnly so mobile OS keyboard never pops up */}
       <input
         ref={tabletInputRef}
         type="text"
+        inputMode="none"
+        readOnly
         value=""
         onChange={handleTabletInputChange}
         autoComplete="off"
@@ -666,95 +679,111 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         className="sr-only pointer-events-none opacity-0 w-0 h-0 absolute"
       />
 
-      {/* Mode Bar & Story Selector */}
-      <div className="w-full bg-white/95 rounded-2xl shadow-sm border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-bold text-slate-500 uppercase flex items-center gap-1">
-            <BookOpen className="w-4 h-4 text-blue-500" />
-            Выбор рассказа:
-          </span>
+      {/* Mode Bar & Story Selector — completely hidden in Focus Mode, and manually collapsible outside Focus Mode */}
+      {!isFocusMode && !isStorySelectorCollapsed && (
+        <div
+          data-testid="speed-story-selector"
+          className="w-full bg-white/95 rounded-2xl shadow-sm border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold text-slate-500 uppercase flex items-center gap-1">
+              <BookOpen className="w-4 h-4 text-blue-500" />
+              Выбор рассказа:
+            </span>
 
-          {PRESET_STORIES.map(story => (
+            {PRESET_STORIES.map(story => (
+              <button
+                key={story.id}
+                type="button"
+                disabled={!canChangeSettings}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setSelectedStoryId(story.id);
+                  resetTest(story.text, true, story.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 border disabled:opacity-60 ${
+                  selectedStoryId === story.id
+                    ? 'bg-blue-500 text-white border-blue-600 shadow-sm'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {story.title}
+              </button>
+            ))}
+
+            {!canChangeSettings && (
+              <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-xl flex items-center gap-1">
+                <Crown className="w-3.5 h-3.5 text-amber-500" />
+                Рассказ выбирает создатель комнаты
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {canChangeSettings && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleGenerateStory}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100 transition shadow-sm"
+                  title="Сгенерировать новый простой детский рассказ"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-purple-500" />
+                  <span>Генерировать</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setShowCustomModal(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition shadow-sm"
+                  title="Ввести или загрузить свой собственный текст"
+                >
+                  <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Свой текст</span>
+                </button>
+              </>
+            )}
+
             <button
-              key={story.id}
               type="button"
-              disabled={!canChangeSettings}
               onClick={(e) => {
                 e.currentTarget.blur();
-                setSelectedStoryId(story.id);
-                resetTest(story.text, true, story.id);
+                resetTest(targetText, isCoopHost, selectedStoryId);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 border disabled:opacity-60 ${
-                selectedStoryId === story.id
-                  ? 'bg-blue-500 text-white border-blue-600 shadow-sm'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
+              className="p-1.5 rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 transition"
+              title="Начать сначала (Esc)"
             >
-              {story.title}
+              <RotateCcw className="w-4 h-4" />
             </button>
-          ))}
 
-          {!canChangeSettings && (
-            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-xl flex items-center gap-1">
-              <Crown className="w-3.5 h-3.5 text-amber-500" />
-              Рассказ выбирает создатель комнаты
-            </span>
-          )}
+            <button
+              type="button"
+              data-testid="toggle-story-selector-btn"
+              onClick={() => setIsStorySelectorCollapsed(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 transition cursor-pointer"
+              title="Свернуть панель выбора рассказа"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Скрыть рассказы</span>
+            </button>
+          </div>
         </div>
-
-        <div className="flex items-center gap-1.5">
-          {canChangeSettings && (
-            <>
-              <button
-                type="button"
-                onClick={handleGenerateStory}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
-                }}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100 transition shadow-sm"
-                title="Сгенерировать новый простой детский рассказ"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-purple-500" />
-                <span>Генерировать</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setShowCustomModal(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
-                }}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition shadow-sm"
-                title="Ввести или загрузить свой собственный текст"
-              >
-                <Upload className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Свой текст</span>
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              resetTest(targetText, isCoopHost, selectedStoryId);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
-            }}
-            className="p-1.5 rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 transition"
-            title="Начать сначала (Esc)"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Co-op Dual Race Track when in a Co-op Room */}
       {isCoopRoomActive && (
@@ -823,57 +852,101 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         </div>
       )}
 
-      {/* Live Stats Display Dashboard */}
-      <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-slate-400 uppercase">Скорость WPM</div>
-            <div className="text-xl sm:text-2xl font-black text-blue-600 font-mono">
-              {wpm} <span className="text-xs font-semibold text-slate-400">слов/мин</span>
-            </div>
-          </div>
-          <div className="p-2 bg-blue-50 text-blue-500 rounded-xl">
-            <Zap className="w-5 h-5" />
-          </div>
+      {/* Compact Control Strip for restoring collapsed Story Selector & toggling Stats Panel */}
+      <div className="w-full flex items-center justify-between gap-2 px-1">
+        <div>
+          {!isFocusMode && isStorySelectorCollapsed && (
+            <button
+              type="button"
+              data-testid="toggle-story-selector-btn"
+              onClick={() => setIsStorySelectorCollapsed(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white/95 hover:bg-blue-50 text-slate-700 border border-slate-200 shadow-2xs transition cursor-pointer"
+              title="Развернуть блок выбора рассказа"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-blue-500" />
+              <span>Выбор рассказа</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+          )}
         </div>
 
-        <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-slate-400 uppercase">Символов CPM</div>
-            <div className="text-xl sm:text-2xl font-black text-indigo-600 font-mono">
-              {cpm} <span className="text-xs font-semibold text-slate-400">зн/мин</span>
-            </div>
-          </div>
-          <div className="p-2 bg-indigo-50 text-indigo-500 rounded-xl">
-            <FileText className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-slate-400 uppercase">Точность</div>
-            <div className="text-xl sm:text-2xl font-black text-emerald-600 font-mono">
-              {accuracy}%
-            </div>
-          </div>
-          <div className="p-2 bg-emerald-50 text-emerald-500 rounded-xl">
-            <CheckCircle className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-slate-400 uppercase">Время</div>
-            <div className="text-xl sm:text-2xl font-black text-amber-600 font-mono">
-              {Math.floor(elapsedSeconds / 60)}:
-              {(elapsedSeconds % 60).toString().padStart(2, '0')}
-            </div>
-          </div>
-          <div className="p-2 bg-amber-50 text-amber-500 rounded-xl">
-            <Play className="w-5 h-5" />
-          </div>
-        </div>
+        <button
+          type="button"
+          data-testid="toggle-speed-stats-btn"
+          onClick={() => setIsStatsVisible(prev => !prev)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-white/90 hover:bg-slate-100 text-slate-600 border border-slate-200 shadow-2xs transition cursor-pointer ml-auto"
+          title={isStatsVisible ? 'Скрыть панель статистики' : 'Показать панель статистики'}
+        >
+          {isStatsVisible ? (
+            <>
+              <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+              <span>Скрыть статистику</span>
+            </>
+          ) : (
+            <>
+              <Eye className="w-3.5 h-3.5 text-blue-600" />
+              <span>Статистика ({wpm} WPM • {accuracy}%)</span>
+            </>
+          )}
+        </button>
       </div>
+
+      {/* Live Stats Display Dashboard (remains visible in Focus Mode by default, can be toggled via button) */}
+      {isStatsVisible && (
+        <div
+          data-testid="speed-stats-panel"
+          className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2"
+        >
+          <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-400 uppercase">Скорость WPM</div>
+              <div className="text-xl sm:text-2xl font-black text-blue-600 font-mono">
+                {wpm} <span className="text-xs font-semibold text-slate-400">слов/мин</span>
+              </div>
+            </div>
+            <div className="p-2 bg-blue-50 text-blue-500 rounded-xl">
+              <Zap className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-400 uppercase">Символов CPM</div>
+              <div className="text-xl sm:text-2xl font-black text-indigo-600 font-mono">
+                {cpm} <span className="text-xs font-semibold text-slate-400">зн/мин</span>
+              </div>
+            </div>
+            <div className="p-2 bg-indigo-50 text-indigo-500 rounded-xl">
+              <FileText className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-400 uppercase">Точность</div>
+              <div className="text-xl sm:text-2xl font-black text-emerald-600 font-mono">
+                {accuracy}%
+              </div>
+            </div>
+            <div className="p-2 bg-emerald-50 text-emerald-500 rounded-xl">
+              <CheckCircle className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-sm border border-slate-200 flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-400 uppercase">Время</div>
+              <div className="text-xl sm:text-2xl font-black text-amber-600 font-mono">
+                {Math.floor(elapsedSeconds / 60)}:
+                {(elapsedSeconds % 60).toString().padStart(2, '0')}
+              </div>
+            </div>
+            <div className="p-2 bg-amber-50 text-amber-500 rounded-xl">
+              <Play className="w-5 h-5" />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Text Presentation Box */}
       <div 
@@ -921,15 +994,6 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           </div>
         )}
 
-        {!isFinished && racePhase === 'racing' && typedText.length === 0 && (
-          <div className="mb-2 flex items-center justify-end">
-            <div className="inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full font-black animate-bounce">
-              <Zap className="w-3.5 h-3.5 text-emerald-600" />
-              🏁 СТАРТ! Печатай текст!
-            </div>
-          </div>
-        )}
-
         <div translate="no" className="notranslate tracking-wide whitespace-pre-wrap break-words font-medium">
           {targetText.split('').map((char, idx) => {
             let className = "notranslate transition-colors duration-100 ";
@@ -949,24 +1013,43 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           })}
         </div>
 
-        {isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar && (
-          <div className="mt-3 flex justify-end">
-            <button
-              type="button"
-              data-testid="smart-hint-btn"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleActivateSmartHint}
-              className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-all duration-300 animate-fade-in cursor-pointer active:scale-95"
-            >
-              <span>💡</span>
-              <span>
-                {hintKey
-                  ? `Подсказка: нажми «${currentChar === ' ' ? 'ПРОБЕЛ' : currentChar}»`
-                  : 'Подсказать следующую букву'}
-              </span>
-            </button>
+        {/* Permanent fixed-height Smart Hint slot directly under the text — never shifts the keyboard! */}
+        <div
+          data-testid="smart-hint-slot"
+          className="relative h-9 min-h-[36px] mt-2.5 flex items-center justify-end overflow-hidden"
+        >
+          <div
+            className={`absolute left-0 inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full font-black whitespace-nowrap transition-opacity duration-200 ${
+              !isFinished && racePhase === 'racing' && typedText.length === 0
+                ? 'opacity-100 visible'
+                : 'opacity-0 invisible pointer-events-none'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>🏁 СТАРТ! Печатай текст!</span>
           </div>
-        )}
+
+          <button
+            type="button"
+            data-testid="smart-hint-btn"
+            aria-hidden={!(isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar)}
+            tabIndex={isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar ? 0 : -1}
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={handleActivateSmartHint}
+            className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition-opacity duration-300 ml-auto ${
+              isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar
+                ? 'opacity-100 visible pointer-events-auto cursor-pointer active:scale-95'
+                : 'opacity-0 invisible pointer-events-none'
+            }`}
+          >
+            <span>💡</span>
+            <span>
+              {hintKey
+                ? `Подсказка: нажми «${currentChar === ' ' ? 'ПРОБЕЛ' : (currentChar || '').toUpperCase()}»`
+                : 'Подсказать следующую букву'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Completion Modal / Banner (includes Co-op Winner & Partner Stats Comparison) */}

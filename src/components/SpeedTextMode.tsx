@@ -107,7 +107,7 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   const [accuracy, setAccuracy] = useState<number>(100);
   const [hasSaved, setHasSaved] = useState<boolean>(false);
   const [hintKey, setHintKey] = useState<string | null>(null);
-  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
+  const [hintTimerResetTick, setHintTimerResetTick] = useState<number>(0);
   const [isStorySelectorCollapsed, setIsStorySelectorCollapsed] = useState<boolean>(false);
   const [isStatsVisible, setIsStatsVisible] = useState<boolean>(true);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
@@ -163,7 +163,7 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     setAccuracy(100);
     setHasSaved(false);
     setHintKey(null);
-    setIsSmartHintVisible(false);
+    setHintTimerResetTick(t => t + 1);
     setRacePhase('ready');
     racePhaseRef.current = 'ready';
     setCountdownValue(3);
@@ -339,29 +339,24 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     };
   }, [startTime, isFinished, racePhase, targetText.length, onUpdateCoopSelfProgress]);
 
-  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity when racing
+  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity when racing
   useEffect(() => {
-    setIsSmartHintVisible(false);
     setHintKey(null);
-    if (isFinished || racePhase !== 'racing' || !targetText) return;
-    const timer = setTimeout(() => {
-      setIsSmartHintVisible(true);
-    }, 2000);
-    return () => clearTimeout(timer);
-  }, [typedText, targetText, isFinished, racePhase]);
-
-  const handleActivateSmartHint = useCallback(() => {
-    if (isFinished || racePhase !== 'racing' || !targetText) return;
+    if (isFinished || racePhase !== 'racing' || !targetText || showCustomModal) return;
     const nextChar = targetText[typedText.length];
-    if (!nextChar) return;
-    setHintKey(nextChar);
-  }, [isFinished, racePhase, targetText, typedText]);
+    if (nextChar === undefined) return;
+    const timer = setTimeout(() => {
+      setHintKey(nextChar);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [typedText, targetText, isFinished, racePhase, showCustomModal, hintTimerResetTick]);
 
   // Complete handling
   const completeTyping = useCallback((finalErrors: number) => {
     const finishNow = Date.now();
     setIsFinished(true);
     setFinishedAtTime(finishNow);
+    setHintKey(null);
     if (timerRef.current) clearInterval(timerRef.current);
 
     const duration = startTime ? Math.max(1, Math.round((finishNow - startTime) / 1000)) : 1;
@@ -423,7 +418,6 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     if (match) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
-      setIsSmartHintVisible(false);
       const nextTyped = currentTyped + expectedChar;
       typedTextRef.current = nextTyped;
       setTypedText(nextTyped);
@@ -1011,44 +1005,6 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
               </span>
             );
           })}
-        </div>
-
-        {/* Permanent fixed-height Smart Hint slot directly under the text — never shifts the keyboard! */}
-        <div
-          data-testid="smart-hint-slot"
-          className="relative h-9 min-h-[36px] mt-2.5 flex items-center justify-end overflow-hidden"
-        >
-          <div
-            className={`absolute left-0 inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full font-black whitespace-nowrap transition-opacity duration-200 ${
-              !isFinished && racePhase === 'racing' && typedText.length === 0
-                ? 'opacity-100 visible'
-                : 'opacity-0 invisible pointer-events-none'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>🏁 СТАРТ! Печатай текст!</span>
-          </div>
-
-          <button
-            type="button"
-            data-testid="smart-hint-btn"
-            aria-hidden={!(isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar)}
-            tabIndex={isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar ? 0 : -1}
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={handleActivateSmartHint}
-            className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition-opacity duration-300 ml-auto ${
-              isSmartHintVisible && !isFinished && racePhase === 'racing' && currentChar
-                ? 'opacity-100 visible pointer-events-auto cursor-pointer active:scale-95'
-                : 'opacity-0 invisible pointer-events-none'
-            }`}
-          >
-            <span>💡</span>
-            <span>
-              {hintKey
-                ? `Подсказка: нажми «${currentChar === ' ' ? 'ПРОБЕЛ' : (currentChar || '').toUpperCase()}»`
-                : 'Подсказать следующую букву'}
-            </span>
-          </button>
         </div>
       </div>
 

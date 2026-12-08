@@ -86,7 +86,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
   const [cpm, setCpm] = useState<number>(0);
   const [accuracy, setAccuracy] = useState<number>(100);
   const [hintKey, setHintKey] = useState<string | null>(null);
-  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
+  const [hintTimerResetTick, setHintTimerResetTick] = useState<number>(0);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
   const [countdownValue, setCountdownValue] = useState<number>(3);
 
@@ -167,7 +167,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
     setCpm(0);
     setAccuracy(100);
     setHintKey(null);
-    setIsSmartHintVisible(false);
+    setHintTimerResetTick(t => t + 1);
     setRacePhase('ready');
     racePhaseRef.current = 'ready';
     setCountdownValue(3);
@@ -368,32 +368,24 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
 
   const currentWord = wordsQueue[currentWordIndex] || '';
 
-  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity when racing
+  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity when racing
   useEffect(() => {
-    setIsSmartHintVisible(false);
     setHintKey(null);
-    if (!currentWord || isFinished || racePhase !== 'racing') return;
-    const timer = setTimeout(() => {
-      setIsSmartHintVisible(true);
-    }, 2000);
-    return () => clearTimeout(timer);
-  }, [currentWord, typedChars, isFinished, racePhase]);
-
-  const handleActivateSmartHint = useCallback(() => {
     if (!currentWord || isFinished || racePhase !== 'racing') return;
     const nextChar = currentWord[typedChars.length];
     if (!nextChar) return;
-    setHintKey(nextChar);
-    if (soundEnabled) {
-      speakRussianText(`Буква ${nextChar}`);
-    }
-  }, [currentWord, isFinished, racePhase, typedChars, soundEnabled]);
+    const timer = setTimeout(() => {
+      setHintKey(nextChar);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [currentWord, currentWordIndex, typedChars, isFinished, racePhase, hintTimerResetTick]);
 
   // Handle completion
   const handleFinished = useCallback((finalErrors: number) => {
     const finishNow = Date.now();
     setIsFinished(true);
     setFinishedAtTime(finishNow);
+    setHintKey(null);
     if (timerRef.current) clearInterval(timerRef.current);
 
     const duration = startTime ? Math.max(1, Math.round((finishNow - startTime) / 1000)) : 1;
@@ -915,30 +907,6 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
             >
               <Volume2 className="w-4 h-4 text-emerald-600" />
               <span>Озвучить слово (Alt + 1)</span>
-            </button>
-          </div>
-
-          {/* Permanent fixed-height Smart Hint slot under the word so keyboard never shifts */}
-          <div data-testid="smart-hint-slot" className="h-9 min-h-[36px] mt-1.5 flex items-center justify-center">
-            <button
-              type="button"
-              data-testid="smart-hint-btn"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleActivateSmartHint}
-              tabIndex={isSmartHintVisible && racePhase === 'racing' && expectedChar ? 0 : -1}
-              aria-hidden={!(isSmartHintVisible && racePhase === 'racing' && expectedChar)}
-              className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-opacity duration-300 cursor-pointer active:scale-95 ${
-                isSmartHintVisible && racePhase === 'racing' && expectedChar
-                  ? 'opacity-100 visible pointer-events-auto'
-                  : 'opacity-0 invisible pointer-events-none'
-              }`}
-            >
-              <span>💡</span>
-              <span>
-                {hintKey && expectedChar
-                  ? `Подсказка: «${expectedChar}»`
-                  : 'Подсказать'}
-              </span>
             </button>
           </div>
         </div>

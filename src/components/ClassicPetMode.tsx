@@ -42,7 +42,7 @@ import {
   getSportExerciseGrammar,
   isYoungCat
 } from '../data/words';
-import { CatAvatar } from './CatAvatar';
+import { CatAvatar, getCharacterEnvelopeSrc } from './CatAvatar';
 import { VirtualKeyboard } from './VirtualKeyboard';
 import { PetStats, CatLevel, CatAction, CatLetter } from '../types';
 import { CoopPlayerState } from '../utils/mqttCoopRoom';
@@ -117,7 +117,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const [typedChars, setTypedChars] = useState<string>('');
   const [catAction, setCatAction] = useState<CatAction>('idle');
   const [hintKey, setHintKey] = useState<string | null>(null);
-  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
+  const [hintTimerResetTick, setHintTimerResetTick] = useState<number>(0);
   const [message, setMessage] = useState<string>("Напечатай слово, чтобы позаботиться о котике!");
   const [showCustomInput, setShowCustomInput] = useState<boolean>(false);
   const [customInputValue, setCustomInputValue] = useState<string>('');
@@ -142,6 +142,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const lastLetterTimeRef = useRef<number>(0);
 
   const wordStartTimeRef = useRef<number>(Date.now());
+  const wordHadErrorRef = useRef<boolean>(false);
   const typedCharsRef = useRef<string>('');
   typedCharsRef.current = typedChars;
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -251,10 +252,12 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setActiveRiddle(null);
     setActiveSportExercise(null);
     setCurrentWord(nextWord);
+    typedCharsRef.current = '';
     setTypedChars('');
     setHintKey(null);
-    setIsSmartHintVisible(false);
+    setHintTimerResetTick(t => t + 1);
     wordStartTimeRef.current = Date.now();
+    wordHadErrorRef.current = false;
     const effectiveCat = customWord ? 'CUSTOM' : category;
     if (effectiveCat === 'HAPPINESS') {
       setCatAction('playing');
@@ -406,27 +409,17 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (soundEnabled) playSuccessFanfare();
   };
 
-  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity before smoothly offering help
+  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity
   useEffect(() => {
-    setIsSmartHintVisible(false);
     setHintKey(null);
-    if (!currentWord || waitingForConfirmation) return;
-    const hintTimer = setTimeout(() => {
-      setIsSmartHintVisible(true);
-    }, 2000);
-    return () => clearTimeout(hintTimer);
-  }, [typedChars, currentWord, waitingForConfirmation]);
-
-  const handleActivateSmartHint = useCallback(() => {
-    if (!currentWord || waitingForConfirmation) return;
+    if (!currentWord || waitingForConfirmation || showCustomInput || isMailboxOpen) return;
     const nextChar = currentWord[typedChars.length];
     if (!nextChar) return;
-    setHintKey(nextChar);
-    if (soundEnabled) {
-      const spokenChar = nextChar === ' ' ? 'пробел' : nextChar;
-      speakRussianText(`Нажми букву ${spokenChar}`);
-    }
-  }, [currentWord, waitingForConfirmation, typedChars, soundEnabled]);
+    const hintTimer = setTimeout(() => {
+      setHintKey(nextChar);
+    }, 3000);
+    return () => clearTimeout(hintTimer);
+  }, [typedChars, currentWord, waitingForConfirmation, showCustomInput, isMailboxOpen, hintTimerResetTick]);
 
   // Track seen riddle indices in localStorage so riddles don't repeat until all 90 have been shown
   const seenRiddleIndicesRef = useRef<number[] | null>(null);
@@ -462,8 +455,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     const msg = `Загадка: ${riddle.question} (${riddle.hint})`;
     setMessage(msg);
     setCurrentCategory('RIDDLE');
+    typedCharsRef.current = '';
     setTypedChars('');
     setHintKey(null);
+    setHintTimerResetTick(t => t + 1);
     wordStartTimeRef.current = Date.now();
     setWaitingForConfirmation(false);
     setCatAction('smart');
@@ -641,7 +636,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
 
     onAddXp(gainedXp);
-    updateCatMoodAndState(currentCategory, currentWord);
+    updateCatMoodAndState(currentCategory, currentWord, duration, !wordHadErrorRef.current && !hintKey);
     setWaitingForConfirmation(true);
   }, [
     currentWord, 
@@ -659,8 +654,13 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     onUnlockAchievement
   ]);
 
-  const updateCatMoodAndState = (category: string, word: string) => {
-    let action: CatAction = 'dance';
+  const updateCatMoodAndState = (
+    category: string,
+    word: string,
+    durationSec: number = 5,
+    isErrorFree: boolean = true
+  ) => {
+    let action: CatAction = isErrorFree ? 'love' : 'dance';
     // Exactly 8 words to raise indicator from 0% to maximum 100% (100 / 8 = 12.5%)
     const STAT_PER_WORD = 100 / 8;
 
@@ -685,7 +685,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       action = 'sleeping';
       onUpdateStats(s => ({ ...s, sleep: Math.min(100, Number((s.sleep + STAT_PER_WORD).toFixed(1))) }));
     } else if (category === 'CLEAN' || category === 'HOUSE') {
-      action = 'bow';
+      action = isErrorFree ? 'love' : 'bow';
       onUpdateStats(s => ({ ...s, clean: Math.min(100, Number((s.clean + STAT_PER_WORD).toFixed(1))) }));
     } else if (category === 'HAPPINESS') {
       action = 'playing';
@@ -714,9 +714,15 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       else if (word === 'ТАНЕЦ') action = 'dance';
       else if (word === 'КУВЫРОК' || word === 'ОБОРОТ') action = 'spin';
       else if (word === 'РЯДОМ') action = 'sway';
+      else if (word.length >= 7) action = 'eating';
+      else if (durationSec < 4 && isErrorFree) action = 'jump';
+      else if (isErrorFree) action = 'love';
       else action = 'jump';
       onUpdateStats(s => ({ ...s, happiness: Math.min(100, Number((s.happiness + STAT_PER_WORD).toFixed(1))) }));
     } else if (category === 'CUSTOM') {
+      if (word.length >= 7) action = 'eating';
+      else if (durationSec < 4 && isErrorFree) action = 'jump';
+      else if (isErrorFree) action = 'love';
       onUpdateStats(s => ({ 
         ...s, 
         happiness: Math.min(100, Number((s.happiness + STAT_PER_WORD).toFixed(1))),
@@ -746,24 +752,18 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     ) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
-      setIsSmartHintVisible(false);
       const newTyped = activeTyped + nextChar;
       typedCharsRef.current = newTyped;
       setTypedChars(newTyped);
 
       if (newTyped === currentWord) {
         completeWord();
-      } else if (currentCategory !== 'HAPPINESS' && currentCategory !== 'COMMUNICATION' && activityType === 'standard') {
-        // Subtle micro-animation (blink) in response to user's typing action
-        setCatAction('blink');
-        setTimeout(() => {
-          setCatAction(prev => (prev === 'blink' ? 'idle' : prev));
-        }, 160);
       }
     } else {
+      wordHadErrorRef.current = true;
       if (soundEnabled) playErrorTone();
     }
-  }, [waitingForConfirmation, currentWord, soundEnabled, completeWord, currentCategory, activityType]);
+  }, [waitingForConfirmation, currentWord, soundEnabled, completeWord]);
 
   // Audio recording
   const handleRecordToggle = useCallback(async () => {
@@ -852,8 +852,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         }
         if (e.key === '4' || e.code === 'Digit4') {
           e.preventDefault();
+          typedCharsRef.current = '';
           setTypedChars('');
           setHintKey(null);
+          setHintTimerResetTick(t => t + 1);
           setWaitingForConfirmation(false);
           return;
         }
@@ -864,8 +866,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         return;
       }
       if (e.key === 'Escape') {
+        typedCharsRef.current = '';
         setTypedChars('');
         setHintKey(null);
+        setHintTimerResetTick(t => t + 1);
         setWaitingForConfirmation(false);
         return;
       }
@@ -1117,7 +1121,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                   title={pendingLetter ? 'Есть новое письмо от котика! Нажми прочитать' : 'Почта пуста'}
                 >
                   <img
-                    src={displayLevel === 'baby' ? '/assets/cat/baby/envelope.png' : '/assets/cat/kitten/envelope.png'}
+                    data-testid="cat-mailbox-envelope-img"
+                    src={getCharacterEnvelopeSrc(displayLevel)}
                     alt="Почта котика"
                     draggable={false}
                     className={`w-10 h-10 object-contain select-none pointer-events-none transition-opacity ${
@@ -1221,8 +1226,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               type="button"
               data-testid="classic-restart-word-btn"
               onClick={() => {
+                typedCharsRef.current = '';
                 setTypedChars('');
                 setHintKey(null);
+                setHintTimerResetTick(t => t + 1);
                 setWaitingForConfirmation(false);
               }}
               className="p-2.5 rounded-full bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 hover:text-slate-800 transition"
@@ -1285,31 +1292,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                 </button>
               )
             )}
-          </div>
-
-          {/* Smart Hint Button slot — permanently reserved height, toggled via opacity/visibility after 2s */}
-          <div data-testid="smart-hint-slot" className="h-9 min-h-[36px] mt-1.5 flex items-center justify-center">
-            <button
-              type="button"
-              data-testid="smart-hint-btn"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleActivateSmartHint}
-              tabIndex={isSmartHintVisible && !waitingForConfirmation && expectedChar ? 0 : -1}
-              aria-hidden={!(isSmartHintVisible && !waitingForConfirmation && expectedChar)}
-              className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-opacity duration-300 cursor-pointer active:scale-95 ${
-                isSmartHintVisible && !waitingForConfirmation && expectedChar
-                  ? 'opacity-100 visible pointer-events-auto'
-                  : 'opacity-0 invisible pointer-events-none'
-              }`}
-              title="Показать подсказку на клавиатуре"
-            >
-              <span>💡</span>
-              <span>
-                {hintKey && expectedChar
-                  ? `Подсказка: нажми «${expectedChar === ' ' ? 'ПРОБЕЛ' : expectedChar}»`
-                  : 'Подсказать следующую букву'}
-              </span>
-            </button>
           </div>
 
           {/* Quick finish button for physical sport exercises */}

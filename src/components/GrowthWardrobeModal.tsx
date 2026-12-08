@@ -23,22 +23,114 @@ interface GrowthWardrobeModalProps {
 
 interface StageInfo {
   id: CatLevel;
+  characterId?: string;
   name: string;
   icon: string;
+  spriteSrc?: string;
+  envelopeSrc?: string;
   accessory: string;
   difficultyHint: string;
   requiredXp: number;
+  alwaysUnlocked?: boolean;
 }
 
 const STAGES: StageInfo[] = [
-  { id: 'baby', name: 'Малыш', icon: '👶', accessory: 'Нежный слюнявчик', difficultyHint: 'Слова из 3 букв', requiredXp: 0 },
-  { id: 'kitten', name: 'Котёнок-непоседа', icon: '🐱', accessory: 'Игривый бантик', difficultyHint: 'Слова 4–5 букв', requiredXp: 300 },
-  { id: 'teen', name: 'Подросток-стиляга', icon: '😼', accessory: 'Модный чубчик', difficultyHint: 'Слова 5–7 букв', requiredXp: 800 },
-  { id: 'adult', name: 'Кот-путешественник', icon: '🧭', accessory: 'Ошейник с бубенчиком', difficultyHint: 'Слова 6–8 букв', requiredXp: 1800 },
-  { id: 'grown', name: 'Взрослый кот', icon: '🦁', accessory: 'Изумрудный шарф и медальон', difficultyHint: 'Слова 8–11 букв', requiredXp: 3500 },
-  { id: 'smart', name: 'Учёный профессор', icon: '🎩', accessory: 'Круглые очки и бабочка', difficultyHint: 'Длинные слова и фразы', requiredXp: 7000 },
-  { id: 'master', name: 'Великий Магистр', icon: '👑', accessory: 'Звёздный колпак волшебника', difficultyHint: 'Фразы из 2 слов', requiredXp: 14000 },
-  { id: 'cosmic', name: 'Космический Император', icon: '🌌', accessory: 'Корона галактики и нимб', difficultyHint: 'Связные фразы из 3 слов', requiredXp: 30000 },
+  {
+    id: 'baby',
+    characterId: 'ginger_baby',
+    name: 'Малыш-котик',
+    icon: '👶',
+    spriteSrc: '/assets/cat/baby/idle.png',
+    envelopeSrc: '/assets/cat/baby/envelope.png',
+    accessory: 'В подгузнике, без ошейника',
+    difficultyHint: 'Слова из 3 букв',
+    requiredXp: 0,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'kitten',
+    characterId: 'ginger_standard',
+    name: 'Основной котик',
+    icon: '🐱',
+    spriteSrc: '/assets/cat/kitten/idle.png',
+    envelopeSrc: '/assets/cat/kitten/envelope.png',
+    accessory: 'Красный ошейник с колокольчиком',
+    difficultyHint: 'Слова 4–5 букв',
+    requiredXp: 300,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'teen',
+    characterId: 'ginger_teen',
+    name: 'Подросток-стиляга',
+    icon: '😼',
+    spriteSrc: '/assets/cat/teen/idle.png',
+    envelopeSrc: '/assets/cat/teen/envelope.png',
+    accessory: 'Худи, бини/кепка и наушники',
+    difficultyHint: 'Слова 5–7 букв',
+    requiredXp: 800,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'adult',
+    characterId: 'ginger_explorer',
+    name: 'Кот-путешественник',
+    icon: '🧭',
+    spriteSrc: '/assets/cat/explorer/idle.png',
+    envelopeSrc: '/assets/cat/explorer/envelope.png',
+    accessory: 'Панама, рюкзак и снаряжение',
+    difficultyHint: 'Слова 6–8 букв',
+    requiredXp: 1800,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'grown',
+    characterId: 'ginger_grown',
+    name: 'Взрослый кот',
+    icon: '🦁',
+    spriteSrc: '/assets/cat/grown/idle.png',
+    envelopeSrc: '/assets/cat/grown/envelope.png',
+    accessory: 'Деловой жилет, галстук и бейдж',
+    difficultyHint: 'Слова 8–11 букв',
+    requiredXp: 3500,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'smart',
+    characterId: 'ginger_smart',
+    name: 'Учёный профессор',
+    icon: '🎩',
+    spriteSrc: '/assets/cat/smart/idle.png',
+    envelopeSrc: '/assets/cat/smart/envelope.png',
+    accessory: 'Белый халат, очки и бабочка',
+    difficultyHint: 'Длинные слова и фразы',
+    requiredXp: 7000,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'master',
+    characterId: 'ginger_master',
+    name: 'Великий Магистр',
+    icon: '👑',
+    spriteSrc: '/assets/cat/master/idle.png',
+    envelopeSrc: '/assets/cat/master/envelope.png',
+    accessory: 'Звёздная мантия и колпак мага',
+    difficultyHint: 'Фразы из 2 слов',
+    requiredXp: 14000,
+    alwaysUnlocked: true,
+  },
+  {
+    id: 'cosmic',
+    characterId: 'ginger_cosmic',
+    name: 'Космический Император',
+    icon: '🌌',
+    spriteSrc: '/assets/cat/cosmic/idle.png',
+    envelopeSrc: '/assets/cat/cosmic/envelope.png',
+    accessory: 'Корона галактики, мантия и нимб',
+    difficultyHint: 'Связные фразы из 3 слов',
+    requiredXp: 30000,
+    alwaysUnlocked: true,
+  },
 ];
 
 export const GrowthWardrobeModal: React.FC<GrowthWardrobeModalProps> = ({
@@ -132,11 +224,11 @@ export const GrowthWardrobeModal: React.FC<GrowthWardrobeModalProps> = ({
             </div>
           </div>
 
-          {/* Wardrobe / Age Picker */}
+          {/* Wardrobe / Character Picker */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <h4 className="text-sm font-black text-slate-800 flex items-center gap-1.5">
-                <span>Выбор облика питомца:</span>
+                <span>Выбор персонажа (8 состояний):</span>
                 {xp >= 30000 && hasUnlockedAllAges && (
                   <span className="text-[10px] bg-amber-100 text-amber-900 font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
                     <Crown className="w-3 h-3 text-amber-600" />
@@ -149,12 +241,13 @@ export const GrowthWardrobeModal: React.FC<GrowthWardrobeModalProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {STAGES.map((stage, idx) => {
                 const isCurrentLook = displayLevel === stage.id;
-                const isUnlocked = xp >= stage.requiredXp || idx <= currentStageIndex;
+                const isUnlocked = Boolean(stage.alwaysUnlocked) || xp >= stage.requiredXp || idx <= currentStageIndex;
 
                 return (
                   <button
                     key={stage.id}
                     type="button"
+                    data-testid={`select-character-${stage.characterId || stage.id}`}
                     disabled={!isUnlocked}
                     onClick={() => {
                       if (isUnlocked) {
@@ -181,7 +274,26 @@ export const GrowthWardrobeModal: React.FC<GrowthWardrobeModalProps> = ({
                       </span>
                     )}
 
-                    <div className="text-3xl mb-1">{stage.icon}</div>
+                    {stage.spriteSrc ? (
+                      <div className="flex items-center justify-between mb-1.5">
+                        <img
+                          src={stage.spriteSrc}
+                          alt={stage.name}
+                          draggable={false}
+                          className="w-12 h-12 object-contain drop-shadow-sm select-none pointer-events-none"
+                        />
+                        {stage.envelopeSrc && (
+                          <img
+                            src={stage.envelopeSrc}
+                            alt="Конверт"
+                            draggable={false}
+                            className="w-6 h-6 object-contain opacity-85 select-none pointer-events-none mr-5"
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-3xl mb-1">{stage.icon}</div>
+                    )}
                     <div>
                       <span className="text-xs font-black text-slate-800 block">
                         {stage.name}

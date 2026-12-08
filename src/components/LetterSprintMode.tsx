@@ -137,7 +137,7 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
   const [lettersMastered, setLettersMastered] = useState<string[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(300);
   const [hintKey, setHintKey] = useState<string | null>(null);
-  const [isSmartHintVisible, setIsSmartHintVisible] = useState<boolean>(false);
+  const [hintTimerResetTick, setHintTimerResetTick] = useState<number>(0);
   const [errorsCount, setErrorsCount] = useState<number>(0);
   const [hasSaved, setHasSaved] = useState<boolean>(false);
 
@@ -278,6 +278,7 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
     setTypedChars('');
     setWordsCompletedForLetter(0);
     setHintKey(null);
+    setHintTimerResetTick(t => t + 1);
 
     onUpdateCoopSelfProgress?.({
       mode: 'letter_sprint',
@@ -411,6 +412,7 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
     }
     setIsPlaying(false);
     setIsFinished(true);
+    setHintKey(null);
     if (timerRef.current) clearInterval(timerRef.current);
 
     if (soundEnabled) {
@@ -468,26 +470,17 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
     }
   }, [isCoopRoomActive, isPlaying, isFinished, coopPartner?.isFinished, remainingSeconds]);
 
-  // Smart Hint Button timer: wait 2 seconds (2000ms) of inactivity before smoothly offering help
+  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity while playing
   useEffect(() => {
-    setIsSmartHintVisible(false);
     setHintKey(null);
-    if (!isPlaying || !currentWord || isFinished) return;
-    const timer = setTimeout(() => {
-      setIsSmartHintVisible(true);
-    }, 2000);
-    return () => clearTimeout(timer);
-  }, [isPlaying, currentWord, typedChars, isFinished]);
-
-  const handleActivateSmartHint = useCallback(() => {
     if (!isPlaying || !currentWord || isFinished) return;
     const nextChar = currentWord[typedChars.length];
     if (!nextChar) return;
-    setHintKey(nextChar);
-    if (soundEnabled) {
-      speakRussianText(`Буква ${nextChar}`);
-    }
-  }, [isPlaying, currentWord, isFinished, typedChars, soundEnabled]);
+    const timer = setTimeout(() => {
+      setHintKey(nextChar);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [isPlaying, currentWord, wordsCompletedForLetter, totalWordsCompleted, typedChars, isFinished, hintTimerResetTick]);
 
   // Complete word
   const handleWordComplete = useCallback(() => {
@@ -1069,30 +1062,6 @@ export const LetterSprintMode: React.FC<LetterSprintModeProps> = ({
               >
                 <Volume2 className="w-4 h-4 text-purple-600" />
                 <span>Озвучить слово (Alt + 1)</span>
-              </button>
-            </div>
-
-            {/* Permanent fixed-height Smart Hint slot under the word so keyboard never shifts */}
-            <div data-testid="smart-hint-slot" className="h-9 min-h-[36px] mt-1.5 flex items-center justify-center">
-              <button
-                type="button"
-                data-testid="smart-hint-btn"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleActivateSmartHint}
-                tabIndex={isSmartHintVisible && expectedChar ? 0 : -1}
-                aria-hidden={!(isSmartHintVisible && expectedChar)}
-                className={`px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-xs text-xs font-extrabold flex items-center gap-1.5 transition-opacity duration-300 cursor-pointer active:scale-95 ${
-                  isSmartHintVisible && expectedChar
-                    ? 'opacity-100 visible pointer-events-auto'
-                    : 'opacity-0 invisible pointer-events-none'
-                }`}
-              >
-                <span>💡</span>
-                <span>
-                  {hintKey && expectedChar
-                    ? `Подсказка: «${expectedChar}»`
-                    : 'Подсказать'}
-                </span>
               </button>
             </div>
 

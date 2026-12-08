@@ -118,10 +118,13 @@ const EMPTY_PET_STATS: PetStats = {
   intelligence: 0
 };
 
+const ILLUSTRATED_CHARACTER_LEVELS = new Set<CatLevel>(['baby', 'kitten', 'teen', 'adult', 'grown', 'smart', 'master', 'cosmic']);
+
 function clampDisplayLevelToUnlocked(desired: CatLevel | string | undefined, xp: number, fallback: CatLevel): CatLevel {
   if (!desired) return fallback;
   const stageObj = CAT_STAGE_THRESHOLDS.find(s => s.level === desired);
   if (!stageObj) return fallback;
+  if (ILLUSTRATED_CHARACTER_LEVELS.has(stageObj.level)) return stageObj.level;
   return xp >= stageObj.requiredXp ? stageObj.level : fallback;
 }
 

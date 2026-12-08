@@ -33,17 +33,17 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   const [isBlueHighlightEnabled, setIsBlueHighlightEnabled] = useState<boolean>(false);
   const lastPointerFireTimeRef = useRef<number>(0);
 
-  const expectedUpper =
-    currentExpectedChar === '\u00A0'
+  const expectedLower =
+    currentExpectedChar === '\u00A0' || currentExpectedChar === ' '
       ? ' '
       : currentExpectedChar
-      ? currentExpectedChar.toUpperCase()
+      ? currentExpectedChar.toLowerCase()
       : undefined;
-  const hintUpper =
-    hintKey === '\u00A0'
+  const hintLower =
+    hintKey === '\u00A0' || hintKey === ' '
       ? ' '
       : hintKey
-      ? hintKey.toUpperCase()
+      ? hintKey.toLowerCase()
       : undefined;
 
   const triggerVirtualKey = (char: string) => {
@@ -52,13 +52,15 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   };
 
   const getKeyProps = (char: string) => {
-    const isHint = Boolean(hintUpper && hintUpper === char);
+    const charLower = char.toLowerCase();
+    const isHint = Boolean(hintLower && hintLower === charLower);
     const isBlueTarget = Boolean(
-      isBlueHighlightEnabled && expectedUpper && expectedUpper === char
+      isBlueHighlightEnabled && expectedLower && expectedLower === charLower
     );
+    const isYellowTarget = Boolean(!disabled && !isBlueTarget && isHint);
 
     const baseClass =
-      "m-0.5 rounded-xl font-bold flex items-center justify-center transition-colors duration-100 select-none border-b-4 touch-manipulation ";
+      "m-0.5 rounded-xl font-bold flex items-center justify-center transition-all duration-150 select-none border-b-4 touch-manipulation ";
 
     let colorClass = "bg-white text-slate-700 border-slate-300 shadow-sm ";
 
@@ -66,8 +68,8 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
       colorClass = "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed ";
     } else if (isBlueTarget) {
       colorClass = "bg-sky-500 text-white border-sky-700 ring-2 ring-sky-300 shadow-md ";
-    } else if (isHint) {
-      colorClass = "bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 shadow-md ";
+    } else if (isYellowTarget) {
+      colorClass = "bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200/90 shadow-md animate-pulse ";
     } else if (isMobileMode) {
       colorClass = "bg-white text-slate-700 border-slate-300 hover:bg-amber-50 active:scale-95 ";
     }
@@ -82,15 +84,16 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
       className: baseClass + colorClass + (isMobileMode && !disabled ? "cursor-pointer" : "cursor-default"),
       style: sizeStyle,
       isBlueTarget,
-      isHint
+      isYellowTarget
     };
   };
 
-  const isSpaceHint = hintUpper === ' ';
-  const isSpaceBlueTarget = Boolean(isBlueHighlightEnabled && expectedUpper === ' ');
+  const isSpaceHint = hintLower === ' ';
+  const isSpaceBlueTarget = Boolean(!disabled && isBlueHighlightEnabled && expectedLower === ' ');
+  const isSpaceYellowTarget = Boolean(!disabled && !isSpaceBlueTarget && isSpaceHint);
 
   return (
-    <div className="w-full max-w-4xl flex flex-col items-center">
+    <div data-testid="virtual-keyboard-container" className="w-full max-w-4xl flex flex-col items-center">
       {/* Zoom, mobile input, and blue letter-highlight controls toolbar */}
       <div className="w-full flex items-center justify-between px-2 mb-1.5 text-xs text-slate-500 flex-wrap gap-1.5">
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -163,6 +166,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
                   type="button"
                   data-testid={`vk-key-${char}`}
                   data-blue-highlighted={kProps.isBlueTarget ? 'true' : 'false'}
+                  data-yellow-highlighted={kProps.isYellowTarget ? 'true' : 'false'}
                   tabIndex={-1}
                   disabled={disabled}
                   className={kProps.className}
@@ -192,6 +196,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
             type="button"
             data-testid="vk-key-SPACE"
             data-blue-highlighted={isSpaceBlueTarget ? 'true' : 'false'}
+            data-yellow-highlighted={isSpaceYellowTarget ? 'true' : 'false'}
             tabIndex={-1}
             disabled={disabled}
             onPointerDown={(e) => {
@@ -204,13 +209,13 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
               if (Date.now() - lastPointerFireTimeRef.current < 350) return;
               triggerVirtualKey(' ');
             }}
-            className={`rounded-xl font-bold flex items-center justify-center transition-colors duration-100 select-none border-b-4 touch-manipulation ${
+            className={`rounded-xl font-bold flex items-center justify-center transition-all duration-150 select-none border-b-4 touch-manipulation ${
               disabled
                 ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                 : isSpaceBlueTarget
                 ? 'bg-sky-500 text-white border-sky-700 ring-2 ring-sky-300 shadow-md'
-                : isSpaceHint
-                ? 'bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200 shadow-md'
+                : isSpaceYellowTarget
+                ? 'bg-amber-300 text-amber-950 border-amber-500 ring-4 ring-amber-200/90 shadow-md animate-pulse'
                 : 'bg-white text-slate-500 border-slate-300 shadow-sm hover:bg-amber-50'
             } ${isMobileMode && !disabled ? 'cursor-pointer active:scale-95' : 'cursor-default'}`}
             style={{

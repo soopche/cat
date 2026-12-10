@@ -2604,11 +2604,23 @@ export default function App() {
               >
                 <ReadingHubMode
                   catLevel={displayLevel}
+                  stats={stats}
+                  onUpdateStats={(updater) => {
+                    typedInCurrentSessionRef.current = true;
+                    setStatsDate(getTodayLocalDateString());
+                    setStats(updater);
+                  }}
+                  xp={xp}
+                  level={level}
                   soundEnabled={soundEnabled}
                   onAddXp={handleAddXp}
                   onWordCompleted={handleWordCompletedInAnyMode}
                   onReadingTextCompleted={handleReadingTextCompleted}
                   isRewardMode={isRewardMode}
+                  onAddRewardSeconds={(sec) => setRewardSeconds(s => s + sec)}
+                  questAnnounceMessage={questAnnounceMessage}
+                  onClearQuestAnnounce={() => setQuestAnnounceMessage(null)}
+                  onUnlockAchievement={unlockAchievement}
                   isStudyRoomActive={isStudyRoomActive}
                   isCoopRoomActive={isCoopRoomActive}
                   isCoopHost={isCoopHost}

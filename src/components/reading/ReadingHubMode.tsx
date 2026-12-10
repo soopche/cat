@@ -29,6 +29,30 @@ function loadInitialReadingMicMode(): ReadingMicMode {
 
 export interface ReadingHubModeProps {
   catLevel: CatLevel;
+  stats?: {
+    hunger: number;
+    sleep: number;
+    clean: number;
+    happiness: number;
+    intelligence: number;
+  };
+  onUpdateStats?: (
+    updater: (prev: {
+      hunger: number;
+      sleep: number;
+      clean: number;
+      happiness: number;
+      intelligence: number;
+    }) => {
+      hunger: number;
+      sleep: number;
+      clean: number;
+      happiness: number;
+      intelligence: number;
+    }
+  ) => void;
+  xp?: number;
+  level?: CatLevel;
   soundEnabled: boolean;
   onAddXp: (amount: number) => void;
   onWordCompleted: (
@@ -38,6 +62,10 @@ export interface ReadingHubModeProps {
   ) => void;
   onReadingTextCompleted?: () => void;
   isRewardMode?: boolean;
+  onAddRewardSeconds?: (sec: number) => void;
+  questAnnounceMessage?: string | null;
+  onClearQuestAnnounce?: () => void;
+  onUnlockAchievement?: (id: string) => void;
   isStudyRoomActive?: boolean;
   // Submode and Focus mode synchronization with AppSidebar / StudyBar / TopFocusBar
   requestedSubMode?: ReadingSubModeId;
@@ -74,10 +102,19 @@ const READING_SUBMODES: Array<{
 
 export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   catLevel,
+  stats,
+  onUpdateStats,
+  xp = 0,
+  level = 'kitten',
   soundEnabled,
   onAddXp,
   onWordCompleted,
   onReadingTextCompleted,
+  isRewardMode = false,
+  onAddRewardSeconds,
+  questAnnounceMessage,
+  onClearQuestAnnounce,
+  onUnlockAchievement,
   isStudyRoomActive = false,
   requestedSubMode,
   onSubModeChange,
@@ -182,136 +219,145 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
   return (
     <div
       data-testid="reading-hub-container"
-      className="w-full max-w-5xl flex flex-col gap-3 animate-fade-in"
+      className={
+        subMode === 'words'
+          ? 'w-full flex flex-col items-center gap-2 animate-fade-in'
+          : 'w-full max-w-5xl flex flex-col gap-3 animate-fade-in'
+      }
     >
-      {/* Single Compact Reading Control Row: CatAvatar + Title/Hotkeys + Submode + Mic Mode + Language */}
-      <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xs border border-slate-200/90 px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
-        {/* Left: Compact Live CatAvatar + Title & Hotkeys */}
-        <div className="flex items-center gap-2.5">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
-            <CatAvatar
-              action={catAction}
-              stage={catLevel}
-              scaleOverride={0.22}
-            />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <BookOpen className="w-4 h-4 text-teal-600 shrink-0" />
-              <h1 className="text-sm sm:text-base font-black text-slate-800 tracking-tight">
-                Тренажёр чтения вслух
-              </h1>
+      {/* Compact Reading Control Row for Karaoke mode (hidden in Focus Mode and in Pet Words mode where controls live in the Pet Reading Arena) */}
+      {!isFocusMode && subMode === 'karaoke' && (
+        <div
+          data-testid="reading-hub-top-bar"
+          className="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xs border border-slate-200/90 px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+        >
+          {/* Left: Compact Live CatAvatar + Title & Hotkeys */}
+          <div className="flex items-center gap-2.5">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
+              <CatAvatar
+                action={catAction}
+                stage={catLevel}
+                scaleOverride={0.22}
+              />
             </div>
-            <p
-              data-testid="reading-hotkeys-hint"
-              className="text-[11px] font-bold text-slate-500 leading-tight"
-            >
-              {catAction === 'smart'
-                ? 'Котик внимательно слушает твой голос...'
-                : catAction === 'love' || catAction === 'dance'
-                ? 'Мур-мяу! Ты отлично читаешь вслух!'
-                : catAction === 'shake'
-                ? 'Прочитай не спеша по слогам!'
-                : '1 — слово · 2 — отзыв · 3 — микрофон · 4 — повтор · 5 / Enter — дальше'}
-            </p>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <BookOpen className="w-4 h-4 text-teal-600 shrink-0" />
+                <h1 className="text-sm sm:text-base font-black text-slate-800 tracking-tight">
+                  Тренажёр чтения вслух
+                </h1>
+              </div>
+              <p
+                data-testid="reading-hotkeys-hint"
+                className="text-[11px] font-bold text-slate-500 leading-tight"
+              >
+                {catAction === 'smart'
+                  ? 'Котик внимательно слушает твой голос...'
+                  : catAction === 'love' || catAction === 'dance'
+                  ? 'Мур-мяу! Ты отлично читаешь вслух!'
+                  : catAction === 'shake'
+                  ? 'Прочитай не спеша по слогам!'
+                  : '1 — слово · 2 — отзыв · 3 — микрофон · 4 — повтор · 5 / Enter — дальше'}
+              </p>
+            </div>
           </div>
-        </div>
 
-        {/* Right Controls Group: Submode + Mic Mode + RU/EN in one compact line */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Submode Switcher Tabs */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-            {READING_SUBMODES.map((tab) => (
+          {/* Right Controls Group: Submode + Mic Mode + RU/EN in one compact line */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Submode Switcher Tabs */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              {READING_SUBMODES.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`reading-submode-${tab.id}`}
+                  onClick={() => handleSelectSubMode(tab.id)}
+                  title={tab.description}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                    subMode === tab.id
+                      ? 'bg-white text-teal-800 shadow-2xs border border-teal-200'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Microphone Mode Switcher: Click vs Walkie-Talkie (Push-to-Talk) */}
+            <div
+              data-testid="reading-mic-mode-switcher"
+              className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl"
+            >
               <button
-                key={tab.id}
                 type="button"
-                data-testid={`reading-submode-${tab.id}`}
-                onClick={() => handleSelectSubMode(tab.id)}
-                title={tab.description}
+                data-testid="reading-mic-mode-click"
+                onClick={() => handleSelectMicMode('click')}
+                title="Нажми 3 (или кнопку микрофона) — микрофон слушает, нажми ещё раз — выключается"
                 className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                  subMode === tab.id
+                  micMode === 'click'
                     ? 'bg-white text-teal-800 shadow-2xs border border-teal-200'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                {tab.label}
+                🎙️ Клик (3)
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                data-testid="reading-mic-mode-ptt"
+                onClick={() => handleSelectMicMode('ptt')}
+                title="Режим рации: пока держишь клавишу 3 (или кнопку микрофона) — котик слушает, отпускаешь — проверяет"
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                  micMode === 'ptt'
+                    ? 'bg-amber-100 text-amber-950 shadow-2xs border border-amber-400'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                📻 Рация (держи 3)
+              </button>
+            </div>
 
-          {/* Microphone Mode Switcher: Click vs Walkie-Talkie (Push-to-Talk) */}
-          <div
-            data-testid="reading-mic-mode-switcher"
-            className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl"
-          >
-            <button
-              type="button"
-              data-testid="reading-mic-mode-click"
-              onClick={() => handleSelectMicMode('click')}
-              title="Нажми 3 (или кнопку микрофона) — микрофон слушает, нажми ещё раз — выключается"
-              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                micMode === 'click'
-                  ? 'bg-white text-teal-800 shadow-2xs border border-teal-200'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              🎙️ Клик (3)
-            </button>
-            <button
-              type="button"
-              data-testid="reading-mic-mode-ptt"
-              onClick={() => handleSelectMicMode('ptt')}
-              title="Режим рации: пока держишь клавишу 3 (или кнопку микрофона) — котик слушает, отпускаешь — проверяет"
-              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                micMode === 'ptt'
-                  ? 'bg-amber-100 text-amber-950 shadow-2xs border border-amber-400'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              📻 Рация (держи 3)
-            </button>
-          </div>
-
-          {/* Language Switcher (RU / EN) */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-            <button
-              type="button"
-              data-testid="reading-lang-ru"
-              onClick={() => handleSelectLang('ru')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                lang === 'ru'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              🇷🇺 RU
-            </button>
-            <button
-              type="button"
-              data-testid="reading-lang-en"
-              onClick={() => handleSelectLang('en')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                lang === 'en'
-                  ? 'bg-white text-indigo-800 shadow-2xs border border-indigo-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              🇬🇧 EN
-            </button>
+            {/* Language Switcher (RU / EN) */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                data-testid="reading-lang-ru"
+                onClick={() => handleSelectLang('ru')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                  lang === 'ru'
+                    ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🇷🇺 RU
+              </button>
+              <button
+                type="button"
+                data-testid="reading-lang-en"
+                onClick={() => handleSelectLang('en')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                  lang === 'en'
+                    ? 'bg-white text-indigo-800 shadow-2xs border border-indigo-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🇬🇧 EN
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Teacher Study Mode Sync Hint (shown instead of competitive race banner when user is Teacher) */}
+      {/* Teacher Study Mode Sync Hint */}
       {isStudyRoomActive && roomRole === 'teacher' && (
         <div
           data-testid="reading-teacher-sync-hint"
-          className="bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-2xl px-3.5 py-2 text-xs font-bold flex items-center justify-between gap-2 flex-wrap"
+          className="w-full max-w-5xl bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-2xl px-3.5 py-2 text-xs font-bold flex items-center justify-between gap-2 flex-wrap"
         >
           <span className="flex items-center gap-2">
             <GraduationCap className="w-4 h-4 text-emerald-700 shrink-0" />
             <span>
-              👩‍🏫 <b>Режим Учителя:</b> выбранный язык, сложность, история или загруженный «📝 Свой текст» автоматически открываются на экране у ученика!
+              👩‍🏫 <b>Режим Учителя:</b> выбранный язык, категория, история или загруженный «📝 Свой текст» автоматически открываются на экране у ученика!
             </span>
           </span>
         </div>
@@ -321,7 +367,7 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
       {!speechSupported && (
         <div
           data-testid="speech-unsupported-banner"
-          className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2.5"
+          className="w-full max-w-5xl bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2.5"
         >
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
@@ -335,8 +381,20 @@ export const ReadingHubMode: React.FC<ReadingHubModeProps> = ({
       {/* Active Reading Submode Content */}
       {subMode === 'words' ? (
         <WordReadingGame
+          displayLevel={catLevel}
+          level={level}
+          xp={xp}
+          stats={stats}
+          onUpdateStats={onUpdateStats}
+          isRewardMode={isRewardMode}
+          onAddRewardSeconds={onAddRewardSeconds}
+          questAnnounceMessage={questAnnounceMessage}
+          onClearQuestAnnounce={onClearQuestAnnounce}
+          onUnlockAchievement={onUnlockAchievement}
           lang={lang}
+          onChangeLang={handleSelectLang}
           micMode={micMode}
+          onChangeMicMode={handleSelectMicMode}
           soundEnabled={soundEnabled}
           speechSupported={speechSupported}
           isStudyRoomActive={isStudyRoomActive}

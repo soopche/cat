@@ -22,6 +22,7 @@ import {
   READING_TEXTS,
   ReadingLanguage,
   ReadingStoryItem,
+  getEnglishWordTranslation,
 } from '../../data/readingData';
 import {
   createSpeechRecognitionSession,
@@ -138,7 +139,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
 }) => {
   const stories: ReadingStoryItem[] = useMemo(() => READING_TEXTS[lang], [lang]);
   const [selectedStoryId, setSelectedStoryId] = useState<string>(stories[0]?.id || '');
-  const [showStoryTranslation, setShowStoryTranslation] = useState<boolean>(false);
+  const [showStoryTranslation, setShowStoryTranslation] = useState<boolean>(true);
   const [isStoryPickerOpen, setIsStoryPickerOpen] = useState<boolean>(false);
 
   // Custom story state persisted per language ('ru' / 'en')
@@ -1058,8 +1059,12 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
         onStartNewRound={handleHostStartKaraokeRace}
       />
 
-      {/* Compact Collapsible Story Selector Bar + Custom Text Trigger + Co-op Start Race Button */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs px-3 sm:px-4 py-2.5 flex flex-col gap-2.5">
+      {/* Compact Collapsible Story Selector Bar + Custom Text Trigger + Co-op Start Race Button (hidden in Focus Mode) */}
+      {!isFocusMode && (
+      <div
+        data-testid="karaoke-story-selector-bar"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs px-3 sm:px-4 py-2.5 flex flex-col gap-2.5"
+      >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-slate-800 bg-teal-50 border border-teal-200 px-3 py-1 rounded-xl">
@@ -1306,6 +1311,7 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           </form>
         )}
       </div>
+      )}
 
       {/* Main Karaoke Reading Board */}
       <div className="bg-white rounded-3xl border-2 border-teal-200/80 shadow-sm p-5 sm:p-7 flex flex-col gap-5">
@@ -1371,6 +1377,9 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                 'bg-amber-300 text-slate-950 border-2 border-amber-600 shadow-sm scale-105 ring-4 ring-amber-200/70';
             }
 
+            const wordHint =
+              lang === 'en' ? getEnglishWordTranslation(token.clean) : undefined;
+
             return (
               <span
                 key={token.index}
@@ -1384,7 +1393,11 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
                   }
                   speakReadingText(token.clean, lang);
                 }}
-                title="Нажми на слово, чтобы послушать его произношение"
+                title={
+                  wordHint
+                    ? `${token.clean.toUpperCase()} — Перевод: ${wordHint} (нажми, чтобы послушать)`
+                    : 'Нажми на слово, чтобы послушать его произношение'
+                }
                 className={`px-3 py-1.5 rounded-xl text-lg sm:text-2xl font-black border transition-all duration-200 cursor-pointer select-none ${wordStyle}`}
               >
                 {token.display}
@@ -1393,13 +1406,33 @@ export const KaraokeReadingGame: React.FC<KaraokeReadingGameProps> = ({
           })}
         </div>
 
-        {/* Optional Story Translation for English */}
-        {lang === 'en' && currentStory?.hint && showStoryTranslation && (
-          <div
-            data-testid="karaoke-story-translation"
-            className="bg-indigo-50/70 border border-indigo-200 text-indigo-950 rounded-2xl px-4 py-3 text-xs sm:text-sm font-bold"
-          >
-            Перевод: {currentStory.hint}
+        {/* Active English Word Translation + Story Translation for English */}
+        {lang === 'en' && (
+          <div className="flex flex-col gap-2">
+            {!isFinished && tokens[currentIndex] && getEnglishWordTranslation(tokens[currentIndex].clean) && (
+              <div
+                data-testid="karaoke-current-word-translation"
+                className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-black flex items-center gap-2 flex-wrap"
+              >
+                <span>🇬🇧 Текущее слово:</span>
+                <span className="px-2 py-0.5 rounded-lg bg-amber-300 text-slate-950">
+                  {tokens[currentIndex].clean.toUpperCase()}
+                </span>
+                <span>—</span>
+                <span className="text-indigo-800">
+                  Перевод: {getEnglishWordTranslation(tokens[currentIndex].clean)}
+                </span>
+              </div>
+            )}
+
+            {currentStory?.hint && showStoryTranslation && (
+              <div
+                data-testid="karaoke-story-translation"
+                className="bg-indigo-50/70 border border-indigo-200 text-indigo-950 rounded-2xl px-4 py-3 text-xs sm:text-sm font-bold"
+              >
+                Перевод истории: {currentStory.hint}
+              </div>
+            )}
           </div>
         )}
 

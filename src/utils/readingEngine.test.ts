@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { READING_WORDS, READING_TEXTS } from '../data/readingData';
+import {
+  READING_WORDS,
+  READING_TEXTS,
+  getEnglishWordTranslation,
+  getReadingWordsForCatStage,
+} from '../data/readingData';
 import {
   evaluateSpokenWord,
   computePhoneticSimilarity,
@@ -10,17 +15,53 @@ import {
   getSpeechLocale,
 } from './readingEngine';
 
-test('READING_WORDS has >= 24 words per level for RU and EN and READING_TEXTS has 6 stories per language', () => {
-  assert.ok(READING_WORDS.ru.easy.length >= 24);
-  assert.ok(READING_WORDS.ru.medium.length >= 24);
-  assert.ok(READING_WORDS.ru.hard.length >= 24);
-  assert.ok(READING_WORDS.en.easy.length >= 24);
-  assert.ok(READING_WORDS.en.medium.length >= 24);
-  assert.ok(READING_WORDS.en.hard.length >= 24);
+test('READING_WORDS includes typing database words for RU and full Russian translations for EN', () => {
+  assert.ok(READING_WORDS.ru.easy.length >= 150);
+  assert.ok(READING_WORDS.ru.medium.length >= 150);
+  assert.ok(READING_WORDS.ru.hard.length >= 150);
+  assert.ok(READING_WORDS.en.easy.length >= 80);
+  assert.ok(READING_WORDS.en.medium.length >= 50);
+  assert.ok(READING_WORDS.en.hard.length >= 50);
+
+  // Verify every English word has a Russian translation hint
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    for (const item of READING_WORDS.en[diff]) {
+      assert.ok(item.hint && item.hint.trim().length > 0, `Missing Russian hint for ${item.word}`);
+    }
+  }
+
+  assert.equal(getEnglishWordTranslation('kitten'), 'Котёнок');
+  assert.equal(getEnglishWordTranslation('soup'), 'Суп');
   assert.equal(READING_TEXTS.ru.length, 6);
   assert.equal(READING_TEXTS.en.length, 6);
   assert.equal(getSpeechLocale('ru'), 'ru-RU');
   assert.equal(getSpeechLocale('en'), 'en-US');
+});
+
+test('getReadingWordsForCatStage scales word complexity with cat age (displayLevel) in RU and EN', () => {
+  const babyRu = getReadingWordsForCatStage('HUNGER', 'baby', 'ru');
+  assert.ok(babyRu.length > 0);
+  assert.ok(babyRu.every((it) => it.word.length <= 3 && !it.word.includes(' ')));
+
+  const kittenRu = getReadingWordsForCatStage('HUNGER', 'kitten', 'ru');
+  assert.ok(kittenRu.length > 0);
+  assert.ok(kittenRu.every((it) => it.word.length >= 4 && it.word.length <= 5));
+
+  const masterRu = getReadingWordsForCatStage('HUNGER', 'master', 'ru');
+  assert.ok(masterRu.length > 0);
+  assert.ok(masterRu.every((it) => it.word.trim().split(/\s+/).length === 2));
+
+  const cosmicRu = getReadingWordsForCatStage('HUNGER', 'cosmic', 'ru');
+  assert.ok(cosmicRu.length > 0);
+  assert.ok(cosmicRu.every((it) => it.word.trim().split(/\s+/).length === 3));
+
+  const babyEn = getReadingWordsForCatStage('HUNGER', 'baby', 'en');
+  assert.ok(babyEn.length > 0);
+  assert.ok(babyEn.every((it) => it.word.length <= 3 && Boolean(it.hint)));
+
+  const cosmicEn = getReadingWordsForCatStage('HUNGER', 'cosmic', 'en');
+  assert.ok(cosmicEn.length > 0);
+  assert.ok(cosmicEn.every((it) => it.word.trim().split(/\s+/).length === 3 && Boolean(it.hint)));
 });
 
 test('evaluateSpokenWord handles exact matches, syllable-by-syllable reading ("ко ро ва"), and phonetic smoothing', () => {

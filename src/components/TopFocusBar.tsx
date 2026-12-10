@@ -49,6 +49,8 @@ export interface TopFocusBarProps {
   onToggleSound: () => void;
   onOpenQuests: () => void;
   unclaimedQuestsCount: number;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 function getActiveModeShortTitle(
@@ -105,6 +107,8 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
   onToggleSound,
   onOpenQuests,
   unclaimedQuestsCount,
+  isFullscreen = false,
+  onToggleFullscreen,
 }) => {
   const formatTimerClock = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -116,11 +120,69 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
   const showStudyControls =
     isStudyRoomActive && (studyRole === 'teacher' || studyRole === 'student');
 
+  const rewardButtonElement = (
+    <button
+      type="button"
+      data-testid="header-reward-btn"
+      onClick={onToggleReward}
+      className={`relative flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-black transition shadow-2xs border active:scale-95 cursor-pointer ${
+        isRewardMode
+          ? 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-300'
+          : sessionWordCount >= rewardGoalWords
+          ? 'bg-emerald-100 text-emerald-900 border-emerald-400 hover:bg-emerald-200'
+          : rewardSeconds > 0 || sessionWordCount > 0
+          ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+          : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+      }`}
+      title={`Награда и цель на сегодня: ${sessionWordCount} из ${rewardGoalWords} слов (отдых: ${formatTimerClock(rewardSeconds)})`}
+    >
+      <Gift
+        className={`w-3.5 h-3.5 shrink-0 ${
+          isRewardMode
+            ? 'text-white'
+            : sessionWordCount >= rewardGoalWords
+            ? 'text-emerald-600'
+            : 'text-amber-600'
+        }`}
+      />
+      <span className="tabular-nums">
+        Награда ({sessionWordCount}/{rewardGoalWords})
+        {rewardSeconds > 0 ? ` • ${formatTimerClock(rewardSeconds)}` : ''}
+      </span>
+      {sessionWordCount >= rewardGoalWords && (
+        <span
+          data-testid="reward-goal-reached-badge"
+          className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
+        >
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 border border-white"></span>
+        </span>
+      )}
+    </button>
+  );
+
+  const fullscreenButtonElement = onToggleFullscreen ? (
+    <button
+      type="button"
+      data-testid="top-fullscreen-btn"
+      onClick={onToggleFullscreen}
+      className={`p-1.5 rounded-xl border transition active:scale-95 cursor-pointer ${
+        isFullscreen
+          ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+      }`}
+      title={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+      aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+    >
+      {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+    </button>
+  ) : null;
+
   if (isFocusMode) {
     return (
       <div
         data-testid="focus-mode-floating-bar"
-        className="w-full max-w-7xl flex items-center justify-end gap-2 mb-1 px-1"
+        className="w-full flex items-center justify-end gap-2 mb-1 px-1 flex-wrap"
       >
         {showStudyControls && (
           <button
@@ -151,6 +213,9 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
           </button>
         )}
 
+        {/* Reward word progress stays visible in Focus Mode across all modes */}
+        {rewardButtonElement}
+
         <button
           type="button"
           data-testid="top-focus-mode-btn"
@@ -161,6 +226,8 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
           <Maximize2 className="w-3 h-3" />
           <span>🎯 Фокус: ВКЛ (выйти)</span>
         </button>
+
+        {fullscreenButtonElement}
       </div>
     );
   }
@@ -168,7 +235,7 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
   return (
     <header
       data-testid="top-focus-bar"
-      className="w-full max-w-7xl bg-white/95 backdrop-blur-md rounded-2xl shadow-2xs border border-slate-200/80 px-2.5 sm:px-3.5 py-1.5 mb-2 flex items-center justify-between gap-2 flex-wrap min-h-[48px]"
+      className="w-full bg-white/95 backdrop-blur-md rounded-2xl shadow-2xs border border-slate-200/80 px-2.5 sm:px-3.5 py-1.5 mb-2 flex items-center justify-between gap-2 flex-wrap min-h-[48px]"
     >
       {/* Left: Menu Trigger + Active Mode Title + Focus Mode Toggle */}
       <div className="flex items-center gap-2 flex-wrap">
@@ -387,6 +454,9 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
         >
           {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
         </button>
+
+        {/* Small Fullscreen Icon Button at Top-Right */}
+        {fullscreenButtonElement}
       </div>
     </header>
   );

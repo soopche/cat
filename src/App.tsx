@@ -1714,6 +1714,66 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFocusMode]);
 
+  // Fullscreen state & automatic fullscreen when opening the app
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const autoFullscreenDoneRef = useRef<boolean>(false);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    autoFullscreenDoneRef.current = true;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Ignore if fullscreen is blocked by environment
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+
+    // Attempt immediate fullscreen on open, and fall back to first user interaction if browser requires a gesture
+    if (!autoFullscreenDoneRef.current && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      document.documentElement
+        .requestFullscreen()
+        .then(() => {
+          autoFullscreenDoneRef.current = true;
+        })
+        .catch(() => {
+          // Will trigger on first user interaction below
+        });
+    }
+
+    const triggerInitialFullscreen = (e: Event) => {
+      if (autoFullscreenDoneRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[data-testid="top-fullscreen-btn"]')) {
+        autoFullscreenDoneRef.current = true;
+        return;
+      }
+      autoFullscreenDoneRef.current = true;
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    };
+
+    window.addEventListener('pointerdown', triggerInitialFullscreen, { once: true });
+    window.addEventListener('keydown', triggerInitialFullscreen, { once: true });
+
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('pointerdown', triggerInitialFullscreen);
+      window.removeEventListener('keydown', triggerInitialFullscreen);
+    };
+  }, []);
+
   const coopPartner = useMemo(
     () => coopPlayers.find(p => p.playerId !== selfPlayerId) || null,
     [coopPlayers, selfPlayerId]
@@ -2131,7 +2191,7 @@ export default function App() {
       )}
 
       {/* Main Hybrid App Layout (Collapsible Left Sidebar + Main Workspace Column) */}
-      <div className="w-full max-w-[1440px] flex items-start gap-3">
+      <div className="w-full flex items-start gap-3">
         {!isFocusMode && (
           <AppSidebar
             isCollapsed={isSidebarCollapsed}
@@ -2250,6 +2310,8 @@ export default function App() {
             onToggleSound={() => setSoundEnabled(!soundEnabled)}
             onOpenQuests={() => setShowQuestsModal(true)}
             unclaimedQuestsCount={unclaimedQuestsCount}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
           />
 
           {/* Study Mode Bar (Teacher & Student live tracking, notifications, chat & two-way Alt+3 / mobile 1-tap mic) */}

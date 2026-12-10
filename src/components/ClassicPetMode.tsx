@@ -128,6 +128,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const [activityType, setActivityType] = useState<'standard' | 'riddle' | 'math' | 'sport'>('standard');
   const [isDoubleXp, setIsDoubleXp] = useState<boolean>(false);
   const [activeRiddle, setActiveRiddle] = useState<RiddleItem | null>(null);
+  const [riddleHintCount, setRiddleHintCount] = useState<number>(1);
   const [activeSportExercise, setActiveSportExercise] = useState<{
     name: string;
     count: number;
@@ -249,6 +250,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setActivityType('standard');
     setIsDoubleXp(false);
     setActiveRiddle(null);
+    setRiddleHintCount(1);
     setActiveSportExercise(null);
     setCurrentWord(nextWord);
     typedCharsRef.current = '';
@@ -437,6 +439,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
     setActivityType('riddle');
     setActiveRiddle(riddle);
+    setRiddleHintCount(1);
     setActiveSportExercise(null);
     setIsQuizMode(false);
     setIsDoubleXp(true);
@@ -1184,13 +1187,32 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
         {/* Word Input Arena */}
         <div className="w-full bg-white rounded-3xl p-5 sm:p-7 shadow-md border-2 border-slate-200 flex flex-col items-center justify-center relative min-h-[160px]">
-          {/* Activity Badge for 2x XP */}
+          {/* Activity Badge for 2x XP + Open 1 Letter button for Riddles */}
           {isDoubleXp && (
-            <div className="mb-2 px-3 py-1 bg-gradient-to-r from-amber-100 to-orange-100 border border-amber-300 rounded-full text-xs font-black text-amber-900 flex items-center gap-1.5 shadow-sm">
-              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-              <span>
-                {activityType === 'sport' ? 'Спортивное задание' : activityType === 'riddle' ? 'Загадка от котика' : 'Математический пример'} — 2x ОПЫТ!
-              </span>
+            <div className="mb-2 flex items-center justify-center gap-2 flex-wrap">
+              <div className="px-3 py-1 bg-gradient-to-r from-amber-100 to-orange-100 border border-amber-300 rounded-full text-xs font-black text-amber-900 flex items-center gap-1.5 shadow-sm">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>
+                  {activityType === 'sport' ? 'Спортивное задание' : activityType === 'riddle' ? 'Загадка от котика' : 'Математический пример'} — 2x ОПЫТ!
+                </span>
+              </div>
+              {activityType === 'riddle' &&
+                !waitingForConfirmation &&
+                Math.max(riddleHintCount, typedChars.length) < currentWord.length && (
+                  <button
+                    type="button"
+                    data-testid="classic-riddle-hint-btn"
+                    onClick={() =>
+                      setRiddleHintCount((prev) =>
+                        Math.min(currentWord.length, Math.max(prev, typedChars.length) + 1)
+                      )
+                    }
+                    className="px-3 py-1 rounded-full bg-amber-300 hover:bg-amber-400 text-amber-950 border border-amber-400 text-xs font-black transition transform active:scale-95 cursor-pointer shadow-xs"
+                    title="Открыть следующую букву ответа"
+                  >
+                    💡 Открыть букву
+                  </button>
+                )}
             </div>
           )}
 
@@ -1239,8 +1261,9 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                 </span>
               ) : (
                 currentWord.split('').map((char, index) => {
+                  const revealedRiddleCount = Math.max(riddleHintCount, typedChars.length);
                   const isHiddenRiddleLetter =
-                    activityType === 'riddle' && typedChars.length === 0 && index > 0 && char !== ' ';
+                    activityType === 'riddle' && index >= revealedRiddleCount && char !== ' ';
                   let colorClass = "text-slate-300 border-b-4 border-transparent";
                   if (index < typedChars.length) colorClass = "text-emerald-500 border-b-4 border-transparent";
                   else if (index === typedChars.length) colorClass = "text-slate-900 border-b-4 border-orange-400";

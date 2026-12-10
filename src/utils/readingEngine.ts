@@ -324,9 +324,110 @@ function buildKindRussianFeedback(
   return `Послышалось «${bestHeard}», а на карточке «${upperExpected}». ${listenAdvice}: ${displaySyllables}!`;
 }
 
+const RU_NUMBER_WORDS_MAP: Record<number, string> = {
+  0: 'ноль',
+  1: 'один',
+  2: 'два',
+  3: 'три',
+  4: 'четыре',
+  5: 'пять',
+  6: 'шесть',
+  7: 'семь',
+  8: 'восемь',
+  9: 'девять',
+  10: 'десять',
+  11: 'одиннадцать',
+  12: 'двенадцать',
+  13: 'тринадцать',
+  14: 'четырнадцать',
+  15: 'пятнадцать',
+  16: 'шестнадцать',
+  17: 'семнадцать',
+  18: 'восемнадцать',
+  19: 'девятнадцать',
+  20: 'двадцать',
+  30: 'тридцать',
+  40: 'сорок',
+  50: 'пятьдесят',
+  60: 'шестьдесят',
+  70: 'семьдесят',
+  80: 'восемьдесят',
+  90: 'девяносто',
+  100: 'сто',
+};
+
+const EN_NUMBER_WORDS_MAP: Record<number, string> = {
+  0: 'zero',
+  1: 'one',
+  2: 'two',
+  3: 'three',
+  4: 'four',
+  5: 'five',
+  6: 'six',
+  7: 'seven',
+  8: 'eight',
+  9: 'nine',
+  10: 'ten',
+  11: 'eleven',
+  12: 'twelve',
+  13: 'thirteen',
+  14: 'fourteen',
+  15: 'fifteen',
+  16: 'sixteen',
+  17: 'seventeen',
+  18: 'eighteen',
+  19: 'nineteen',
+  20: 'twenty',
+  30: 'thirty',
+  40: 'forty',
+  50: 'fifty',
+  60: 'sixty',
+  70: 'seventy',
+  80: 'eighty',
+  90: 'ninety',
+  100: 'one hundred',
+};
+
+export function integerToSpokenWords(n: number, lang: ReadingLanguage): string | null {
+  if (!Number.isInteger(n) || n < 0 || n > 100) return null;
+  const map = lang === 'en' ? EN_NUMBER_WORDS_MAP : RU_NUMBER_WORDS_MAP;
+  if (map[n]) return map[n];
+  const tens = Math.floor(n / 10) * 10;
+  const ones = n % 10;
+  if (map[tens] && map[ones]) {
+    return `${map[tens]} ${map[ones]}`;
+  }
+  return null;
+}
+
+function expandTranscriptWithNumbers(rawTranscript: string, lang: ReadingLanguage): string[] {
+  const results = [rawTranscript];
+  if (/\d+/.test(rawTranscript)) {
+    const replacedWithWords = rawTranscript.replace(/\d+/g, (match) => {
+      const parsed = Number.parseInt(match, 10);
+      const word = integerToSpokenWords(parsed, lang);
+      return word || match;
+    });
+    if (replacedWithWords !== rawTranscript) {
+      results.push(replacedWithWords);
+    }
+    if (lang === 'ru') {
+      if (/\b1\b/.test(rawTranscript)) {
+        results.push(rawTranscript.replace(/\b1\b/g, 'одна'));
+        results.push(rawTranscript.replace(/\b1\b/g, 'раз'));
+      }
+      if (/\b2\b/.test(rawTranscript)) {
+        results.push(rawTranscript.replace(/\b2\b/g, 'две'));
+      }
+    }
+  }
+  return results;
+}
+
 /**
  * Evaluates a spoken word against expectedWord using all recognition alternatives,
- * syllable concatenation ("ко ро ва" -> "корова"), and sub-phrase tokens.
+ * syllable concatenation ("ко ро ва" -> "корова"), digit-to-word expansion ("14" -> "четырнадцать"),
+ * and sub-phrase tokens.
  */
 export function evaluateSpokenWord(
   expectedWord: string,
@@ -337,8 +438,17 @@ export function evaluateSpokenWord(
   const cleanExpected = stripSpaces(expectedWord, lang);
   const candidates: Array<{ raw: string; normalized: string }> = [];
 
+  const expandedTranscripts: string[] = [];
   for (const rawTranscript of transcripts) {
     if (!rawTranscript || !rawTranscript.trim()) continue;
+    for (const variant of expandTranscriptWithNumbers(rawTranscript, lang)) {
+      if (!expandedTranscripts.includes(variant)) {
+        expandedTranscripts.push(variant);
+      }
+    }
+  }
+
+  for (const rawTranscript of expandedTranscripts) {
     const normFull = normalizeReadingWord(rawTranscript, lang);
     if (!normFull) continue;
 

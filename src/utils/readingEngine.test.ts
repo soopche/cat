@@ -86,6 +86,19 @@ test('evaluateSpokenWord handles exact matches, syllable-by-syllable reading ("�
   assert.equal(enSyllables.status, 'correct');
   assert.equal(enSyllables.score, 100);
 
+  // Spoken numbers transcribed by browser SpeechRecognition as digits ("14", "25") must match number words ("ЧЕТЫРНАДЦАТЬ", "ДВАДЦАТЬ ПЯТЬ", "FOURTEEN")
+  const mathDigit14 = evaluateSpokenWord('ЧЕТЫРНАДЦАТЬ', ['14'], 'ru', 'ЧЕ-ТЫР-НАД-ЦАТЬ');
+  assert.equal(mathDigit14.status, 'correct');
+  assert.equal(mathDigit14.score, 100);
+
+  const mathDigit25 = evaluateSpokenWord('ДВАДЦАТЬ ПЯТЬ', ['25'], 'ru', 'ДВАД-ЦАТЬ ПЯТЬ');
+  assert.equal(mathDigit25.status, 'correct');
+  assert.equal(mathDigit25.score, 100);
+
+  const enDigit14 = evaluateSpokenWord('FOURTEEN', ['14'], 'en', 'FOUR-TEEN');
+  assert.equal(enDigit14.status, 'correct');
+  assert.equal(enDigit14.score, 100);
+
   assert.ok(computePhoneticSimilarity('МЕДВЕДЬ', 'медвет', 'ru') >= 85);
 });
 

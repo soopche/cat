@@ -211,6 +211,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
 
   // Voice Reading State
   const [showSyllables, setShowSyllables] = useState<boolean>(true);
+  const [isPictureRevealed, setIsPictureRevealed] = useState<boolean>(false);
   const [autoListenMode, setAutoListenMode] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
   const [evaluation, setEvaluation] = useState<WordEvaluationResult | null>(null);
@@ -371,6 +372,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       isAdvancingRef.current = false;
       isCompletedWordRef.current = false;
       setEvaluation(null);
+      setIsPictureRevealed(false);
       setMicError(null);
 
       const targetStage = (stageOverride || displayLevel || 'kitten') as CatStageForReading;
@@ -476,11 +478,13 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
 
       if (actualCat === 'MATH' && targetLang === 'ru') {
         const problem = generateMathProblem(targetStage as CatLevel);
-        const answerWord = RU_DIGIT_WORDS[problem.answer] || problem.answer;
+        const answerNumStr = problem.numericAnswer || String(problem.result);
+        const answerWord =
+          problem.wordAnswer || RU_DIGIT_WORDS[answerNumStr] || RU_DIGIT_WORDS[problem.answer] || problem.answer;
         setActiveMathProblem({
           question: `${problem.q} = ?`,
           answerWord,
-          answerNumStr: problem.answer,
+          answerNumStr,
         });
         setCurrentItem({
           id: `math_${Date.now()}`,
@@ -928,6 +932,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
         isAdvancingRef.current = false;
         isCompletedWordRef.current = false;
         setEvaluation(null);
+        setIsPictureRevealed(false);
         setMicError(null);
         updateCatAction('idle');
       } else if (e.code === 'Digit5' || e.code === 'Numpad5' || e.code === 'Enter') {
@@ -975,6 +980,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       : undefined;
 
   const isRiddleMasked = Boolean(activeRiddle && evaluation?.status !== 'correct');
+  const isWordPictureVisible = Boolean(isPictureRevealed || evaluation?.status === 'correct');
   const displayTargetText = isRiddleMasked
     ? Array.from(currentItem.word)
         .map((ch, idx) => (ch === ' ' ? '  ' : idx < riddleHintCount ? ch : '•'))
@@ -1068,57 +1074,55 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
         </div>
       )}
 
-      {/* Left Sidebar: Cabinet with vocabulary themes (100% identical to ClassicPetMode) */}
-      {!isFocusMode && (
-        <div className="hidden lg:flex flex-col gap-2 w-36 min-w-[140px]">
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2.5 flex flex-col items-center gap-1.5">
-            <span className="font-bold uppercase tracking-wide text-black text-sm">
-              Шкафчик тем
-            </span>
+      {/* Left Sidebar: Cabinet with vocabulary themes (kept visible in Focus Mode too, matching ClassicPetMode) */}
+      <div className="hidden lg:flex flex-col gap-2 w-36 min-w-[140px]">
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2.5 flex flex-col items-center gap-1.5">
+          <span className="font-bold uppercase tracking-wide text-black text-sm">
+            Шкафчик тем
+          </span>
 
-            {CABINET_CATEGORIES.map((cat) => {
-              const isSelected = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => handleSelectCategory(cat)}
-                  className={`w-full py-2 px-1 rounded-xl font-bold flex flex-col items-center text-xs transition border cursor-pointer ${
-                    isSelected
-                      ? 'bg-amber-100 text-amber-900 border-amber-300 shadow-sm'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {cat === 'ANIMALS' && <Dog className="w-5 h-5 mb-0.5 text-amber-600" />}
-                  {cat === 'PROFESSIONS' && <Briefcase className="w-5 h-5 mb-0.5 text-blue-600" />}
-                  {cat === 'EMOTIONS' && <Smile className="w-5 h-5 mb-0.5 text-yellow-600" />}
-                  {cat === 'NATURE' && <Trees className="w-5 h-5 mb-0.5 text-emerald-600" />}
-                  {cat === 'HOUSE' && <Home className="w-5 h-5 mb-0.5 text-indigo-600" />}
-                  {cat === 'BODY' && <Eye className="w-5 h-5 mb-0.5 text-rose-600" />}
-                  {cat === 'COMMUNICATION' && (
-                    <MessageSquareHeart className="w-5 h-5 mb-0.5 text-pink-600" />
-                  )}
-                  <span>
-                    {cat === 'ANIMALS'
-                      ? 'Животные'
-                      : cat === 'PROFESSIONS'
-                      ? 'Профессии'
-                      : cat === 'EMOTIONS'
-                      ? 'Эмоции'
-                      : cat === 'NATURE'
-                      ? 'Природа'
-                      : cat === 'HOUSE'
-                      ? 'Дом'
-                      : cat === 'BODY'
-                      ? 'Тело'
-                      : 'Общение'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {CABINET_CATEGORIES.map((cat) => {
+            const isSelected = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => handleSelectCategory(cat)}
+                className={`w-full py-2 px-1 rounded-xl font-bold flex flex-col items-center text-xs transition border cursor-pointer ${
+                  isSelected
+                    ? 'bg-amber-100 text-amber-900 border-amber-300 shadow-sm'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {cat === 'ANIMALS' && <Dog className="w-5 h-5 mb-0.5 text-amber-600" />}
+                {cat === 'PROFESSIONS' && <Briefcase className="w-5 h-5 mb-0.5 text-blue-600" />}
+                {cat === 'EMOTIONS' && <Smile className="w-5 h-5 mb-0.5 text-yellow-600" />}
+                {cat === 'NATURE' && <Trees className="w-5 h-5 mb-0.5 text-emerald-600" />}
+                {cat === 'HOUSE' && <Home className="w-5 h-5 mb-0.5 text-indigo-600" />}
+                {cat === 'BODY' && <Eye className="w-5 h-5 mb-0.5 text-rose-600" />}
+                {cat === 'COMMUNICATION' && (
+                  <MessageSquareHeart className="w-5 h-5 mb-0.5 text-pink-600" />
+                )}
+                <span>
+                  {cat === 'ANIMALS'
+                    ? 'Животные'
+                    : cat === 'PROFESSIONS'
+                    ? 'Профессии'
+                    : cat === 'EMOTIONS'
+                    ? 'Эмоции'
+                    : cat === 'NATURE'
+                    ? 'Природа'
+                    : cat === 'HOUSE'
+                    ? 'Дом'
+                    : cat === 'BODY'
+                    ? 'Тело'
+                    : 'Общение'}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
       {/* Main Pet Playfield */}
       <div className="flex-1 flex flex-col items-center gap-3">
@@ -1141,77 +1145,75 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           </div>
         )}
 
-        {/* Meters Bar (100% identical to ClassicPetMode) */}
-        {!isFocusMode && (
-          <div
-            data-testid="pet-reading-stats-grid"
-            className="w-full bg-white rounded-2xl p-3 shadow-sm border border-slate-200 flex items-center justify-around gap-2 flex-wrap"
-          >
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
-                <Fish className="w-4 h-4 text-orange-500" /> Сытость
-              </span>
-              <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${getStatColor(stats.hunger)}`}
-                  style={{ width: `${stats.hunger}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
-                <Heart className="w-4 h-4 text-rose-500" /> Радость
-              </span>
-              <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${getStatColor(stats.happiness)}`}
-                  style={{ width: `${stats.happiness}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
-                <BedDouble className="w-4 h-4 text-blue-500" /> Бодрость
-              </span>
-              <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${getStatColor(stats.sleep)}`}
-                  style={{ width: `${stats.sleep}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
-                <ShowerHead className="w-4 h-4 text-cyan-500" /> Чистота
-              </span>
-              <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${getStatColor(stats.clean)}`}
-                  style={{ width: `${stats.clean}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
-                <Brain className="w-4 h-4 text-purple-500" /> Ум
-              </span>
-              <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${getStatColor(stats.intelligence)}`}
-                  style={{ width: `${stats.intelligence}%` }}
-                />
-              </div>
+        {/* Meters Bar (kept visible in Focus Mode too, matching ClassicPetMode) */}
+        <div
+          data-testid="pet-reading-stats-grid"
+          className="w-full bg-white rounded-2xl p-3 shadow-sm border border-slate-200 flex items-center justify-around gap-2 flex-wrap"
+        >
+          <div className="flex flex-col items-center">
+            <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
+              <Fish className="w-4 h-4 text-orange-500" /> Сытость
+            </span>
+            <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 ${getStatColor(stats.hunger)}`}
+                style={{ width: `${stats.hunger}%` }}
+              />
             </div>
           </div>
-        )}
+
+          <div className="flex flex-col items-center">
+            <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
+              <Heart className="w-4 h-4 text-rose-500" /> Радость
+            </span>
+            <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 ${getStatColor(stats.happiness)}`}
+                style={{ width: `${stats.happiness}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center">
+            <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
+              <BedDouble className="w-4 h-4 text-blue-500" /> Бодрость
+            </span>
+            <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 ${getStatColor(stats.sleep)}`}
+                style={{ width: `${stats.sleep}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center">
+            <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
+              <ShowerHead className="w-4 h-4 text-cyan-500" /> Чистота
+            </span>
+            <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 ${getStatColor(stats.clean)}`}
+                style={{ width: `${stats.clean}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center">
+            <span className="text-xs font-bold text-slate-600 flex items-center gap-1 mb-1">
+              <Brain className="w-4 h-4 text-purple-500" /> Ум
+            </span>
+            <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 ${getStatColor(stats.intelligence)}`}
+                style={{ width: `${stats.intelligence}%` }}
+              />
+            </div>
+          </div>
+        </div>
 
         {/* Center: Cat + Speech Bubble + Cute Envelope Far Right Above Speech Bubble (100% identical to ClassicPetMode) */}
         <div className="w-full flex flex-col md:flex-row items-center justify-center gap-6 my-1 relative">
-          {/* Cat Avatar */}
+          {/* Cat Avatar (hideWordEmoji keeps the picture hint hidden until the word is read!) */}
           <div className="relative flex items-center justify-center">
             <CatAvatar
               mood={stats.happiness > 50 ? 'happy' : 'sad'}
@@ -1219,7 +1221,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
               stage={displayLevel}
               currentWord={currentItem.word}
               category={activeCategory}
-              hideWordEmoji={isRiddleMasked}
+              hideWordEmoji={!isWordPictureVisible || isRiddleMasked}
               emojiOverride={activeRiddle ? activeRiddle.emoji : undefined}
             />
           </div>
@@ -1326,11 +1328,446 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
           data-testid="pet-reading-arena-card"
           className="w-full bg-white rounded-3xl p-4 sm:p-6 shadow-md border-2 border-slate-200 flex flex-col items-center gap-3 relative"
         >
-          {/* Top Reading Controls Bar inside Arena (hidden in Focus Mode per user request) */}
+          {/* 1. Special Mini-Activity Prompt Banners (Sport / Math / Riddle) */}
+          {activeSportExercise && (
+            <div className="w-full bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border-2 border-emerald-300 rounded-2xl px-4 py-2 text-center shadow-2xs">
+              <div className="text-xs font-black text-emerald-800 uppercase tracking-wider">
+                💪 Спорт-минутка (2x ОПЫТ!)
+              </div>
+              <div className="text-sm sm:text-base font-black text-emerald-950">
+                {activeSportExercise.emoji} {activeSportExercise.task}
+              </div>
+            </div>
+          )}
+
+          {activeMathProblem && (
+            <div className="w-full bg-gradient-to-r from-indigo-50 via-purple-50 to-indigo-50 border-2 border-indigo-300 rounded-2xl px-4 py-2 text-center shadow-2xs">
+              <div className="text-xs font-black text-indigo-700 uppercase tracking-wider">
+                🧮 Математическая разминка (2x ОПЫТ!)
+              </div>
+              <div className="text-lg sm:text-2xl font-black text-indigo-950">
+                СКОЛЬКО БУДЕТ: <span className="text-purple-700">{activeMathProblem.question}</span> (прочитай ответ вслух)
+              </div>
+            </div>
+          )}
+
+          {activeRiddle && (
+            <div className="w-full bg-gradient-to-r from-purple-50 via-fuchsia-50 to-indigo-50 border-2 border-purple-300 rounded-2xl px-4 py-2 text-center shadow-2xs flex flex-col items-center gap-1.5">
+              <div className="flex items-center gap-2 flex-wrap justify-center">
+                <span className="text-xs font-black text-purple-800 uppercase tracking-wider">
+                  🧩 Загадка от котика (2x ОПЫТ!)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => speakRussianText(activeRiddle.question)}
+                  className="px-2 py-0.5 rounded-full bg-purple-200/80 hover:bg-purple-300 text-purple-950 text-[11px] font-black transition cursor-pointer"
+                >
+                  🔊 Послушать загадку
+                </button>
+                {riddleHintCount < activeRiddle.answer.length && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRiddleHintCount((c) => Math.min(activeRiddle.answer.length, c + 1))
+                    }
+                    className="px-2.5 py-0.5 rounded-full bg-amber-300 hover:bg-amber-400 text-amber-950 text-[11px] font-black transition cursor-pointer"
+                  >
+                    💡 Открыть букву
+                  </button>
+                )}
+              </div>
+              <div className="text-sm sm:text-base font-black text-purple-950">
+                «{activeRiddle.question}»
+              </div>
+            </div>
+          )}
+
+          {/* 1. Main Reading Word Stage — placed IMMEDIATELY under the cat, with hidden picture hint */}
+          <div className="w-full bg-gradient-to-b from-teal-50/70 via-white to-emerald-50/50 border-2 border-teal-200/90 rounded-2xl p-4 sm:p-5 flex flex-col items-center text-center relative shadow-inner">
+            <div className="flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
+              {isWordPictureVisible ? (
+                <span
+                  data-testid="word-reading-emoji-revealed"
+                  className="text-4xl sm:text-5xl select-none drop-shadow-xs animate-bounce"
+                  title="Картинка открыта!"
+                >
+                  {currentItem.emoji}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="word-reading-emoji-hidden"
+                  onClick={() => setIsPictureRevealed(true)}
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-slate-100 hover:bg-slate-200/80 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 hover:text-slate-600 transition cursor-pointer select-none shrink-0"
+                  title="Картинка скрыта, чтобы не угадывать по подсказке! Откроется после прочтения (или нажми, чтобы открыть)"
+                >
+                  <span className="text-xl sm:text-2xl leading-none">❓</span>
+                  <span className="text-[9px] font-black uppercase tracking-tighter mt-0.5">
+                    Скрыто
+                  </span>
+                </button>
+              )}
+
+              <div
+                data-testid="word-reading-target"
+                className="text-3xl sm:text-5xl font-black tracking-wider text-slate-900 select-all"
+              >
+                {displayTargetText}
+              </div>
+            </div>
+
+            {showSyllables && !isRiddleMasked && currentItem.syllables !== currentItem.word && (
+              <div className="mt-1 text-xs font-bold text-slate-500">
+                Целиком: <b className="text-slate-700">{currentItem.word}</b>
+              </div>
+            )}
+
+            {/* Russian Translation for English words */}
+            {lang === 'en' && englishTranslation && (
+              <div
+                data-testid="word-reading-en-translation"
+                className="mt-2 inline-flex items-center gap-2 px-3.5 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs sm:text-sm font-black shadow-2xs"
+              >
+                <span>🇷🇺 Перевод:</span>
+                <span className="text-indigo-700">{englishTranslation}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Pet Care Category Buttons Row (Случайный, Еда, Любовь, Сон, Мыть, Игра, Своё) — right below the word, kept in Focus Mode too */}
+          <div
+            data-testid="pet-reading-category-buttons"
+            className="w-full flex flex-wrap justify-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('RANDOM')}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'RANDOM'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>🎲</span> Случайный
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('HUNGER')}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'HUNGER'
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>🍖</span> Еда
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('LOVE')}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'LOVE'
+                  ? 'bg-rose-500 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>❤️</span> Любовь
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('SLEEP')}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'SLEEP'
+                  ? 'bg-indigo-500 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>💤</span> Сон
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('CLEAN')}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'CLEAN'
+                  ? 'bg-sky-500 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>🚿</span> Мыть
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('HAPPINESS')}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'HAPPINESS'
+                  ? 'bg-amber-500 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>⚽</span> Игра
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCustomInput((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
+                selectedCategory === 'CUSTOM' || showCustomInput
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
+              }`}
+            >
+              <span>✍️</span> Своё
+            </button>
+          </div>
+
+          {/* Custom Word Input Modal / Inline Form */}
+          {showCustomInput && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (customWordInput.trim()) {
+                  setSelectedCategory('CUSTOM');
+                  pickWordForPet('CUSTOM', customWordInput);
+                  if (isCoopRoomActive && isCoopHost) {
+                    onPublishCoopConfig?.(
+                      {
+                        mode: 'reading',
+                        readingSubMode: 'words',
+                        readingLang: lang,
+                        readingCustomText: customWordInput.trim().toUpperCase(),
+                      },
+                      false
+                    );
+                  }
+                  setShowCustomInput(false);
+                }
+              }}
+              className="w-full max-w-md flex gap-2 bg-purple-50 p-2 rounded-2xl border border-purple-200"
+            >
+              <input
+                type="text"
+                value={customWordInput}
+                onChange={(e) => setCustomWordInput(e.target.value)}
+                placeholder="Введи своё слово или фразу для чтения..."
+                maxLength={35}
+                className="flex-1 px-3 py-1.5 rounded-xl border border-purple-300 bg-white font-bold text-slate-800 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="bg-purple-600 hover:bg-purple-700 text-white font-black px-4 py-1.5 rounded-xl text-xs transition cursor-pointer"
+              >
+                ОК
+              </button>
+            </form>
+          )}
+
+          {/* 3. Primary Voice Reading Controls Row */}
+          <div className="w-full flex flex-wrap items-center justify-center gap-2">
+            {/* 1. Listen to Word */}
+            <button
+              type="button"
+              data-testid="word-reading-listen-btn"
+              onClick={handleListenWord}
+              className="px-3.5 py-2.5 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-black text-xs sm:text-sm flex items-center gap-1.5 transition active:scale-95 cursor-pointer shadow-2xs"
+              title="Клавиша 1 — послушать, как произносится слово"
+            >
+              <Volume2 className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>Послушать (1)</span>
+            </button>
+
+            {/* 3. Big Microphone Button (Click or Walkie-Talkie PTT Hold) */}
+            {speechSupported &&
+              (micMode === 'ptt' ? (
+                <button
+                  type="button"
+                  data-testid="word-reading-mic-btn"
+                  onMouseDown={() => {
+                    if (!isListening) startVoiceRecognition();
+                  }}
+                  onMouseUp={() => {
+                    if (recognitionRef.current) {
+                      recognitionRef.current.stop();
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    if (isListening && recognitionRef.current) {
+                      recognitionRef.current.stop();
+                    }
+                  }}
+                  onTouchStart={(e) => {
+                    e.preventDefault();
+                    if (!isListening) startVoiceRecognition();
+                  }}
+                  onTouchEnd={(e) => {
+                    e.preventDefault();
+                    if (recognitionRef.current) {
+                      recognitionRef.current.stop();
+                    }
+                  }}
+                  className={`px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-md select-none ${
+                    isListening
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-200 animate-pulse'
+                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950 border border-amber-600'
+                  }`}
+                >
+                  {isListening ? (
+                    <>
+                      <MicOff className="w-4 h-4 shrink-0" />
+                      <span>Отпусти 3 для проверки...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4 shrink-0" />
+                      <span>📻 Зажми и читай (держи 3)</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="word-reading-mic-btn"
+                  onClick={handleToggleListening}
+                  className={`px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-md ${
+                    isListening
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-200 animate-pulse'
+                      : 'bg-teal-600 hover:bg-teal-700 text-white'
+                  }`}
+                >
+                  {isListening ? (
+                    <>
+                      <MicOff className="w-4 h-4 shrink-0" />
+                      <span>Слушаю... (3 — стоп)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4 shrink-0" />
+                      <span>Нажми и читай вслух (3)</span>
+                    </>
+                  )}
+                </button>
+              ))}
+
+            {/* 4. Repeat / Reset Attempt */}
+            <button
+              type="button"
+              data-testid="word-reading-repeat-btn"
+              onClick={() => {
+                stopListening();
+                clearTimers();
+                isAdvancingRef.current = false;
+                isCompletedWordRef.current = false;
+                setEvaluation(null);
+                setIsPictureRevealed(false);
+                setMicError(null);
+                updateCatAction('idle');
+              }}
+              className="px-3 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs sm:text-sm flex items-center gap-1 transition active:scale-95 cursor-pointer"
+              title="Клавиша 4 — сбросить попытку и прочитать это слово ещё раз"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Повтор (4)</span>
+            </button>
+
+            {/* 5. Next Word */}
+            <button
+              type="button"
+              data-testid="word-reading-next-btn"
+              onClick={() => handleNextWord(false)}
+              className="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs sm:text-sm flex items-center gap-1 transition active:scale-95 cursor-pointer"
+              title="Клавиша 5 или Enter — следующее слово"
+            >
+              <span>Дальше (5)</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            {/* Manual Parent Pass Button */}
+            <button
+              type="button"
+              data-testid="word-reading-manual-pass-btn"
+              onClick={handleManualParentPass}
+              className="px-3.5 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-black text-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Прочитал(а) вслух (проверка с родителем)</span>
+            </button>
+          </div>
+
+          {/* Microphone Error Notice */}
+          {micError && (
+            <div className="w-full bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2 text-xs font-bold text-center">
+              {micError}
+            </div>
+          )}
+
+          {/* Live Voice Recognition Result & Letter-by-Letter Match Card */}
+          {evaluation && (
+            <div
+              data-testid="word-reading-feedback-box"
+              className={`w-full rounded-2xl p-3 border-2 transition-all animate-fade-in ${
+                evaluation.status === 'correct'
+                  ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
+                  : evaluation.status === 'close'
+                  ? 'bg-amber-50/90 border-amber-300 text-amber-950'
+                  : 'bg-rose-50/90 border-rose-200 text-rose-950'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+                <div className="text-xs sm:text-sm font-black flex items-center gap-2 flex-wrap">
+                  <span>
+                    {evaluation.status === 'correct'
+                      ? '🌟 Умница! Котик покормлен и доволен!'
+                      : evaluation.status === 'close'
+                      ? '🐾 Почти получилось!'
+                      : '💡 Попробуем ещё раз по слогам!'}
+                  </span>
+                  {evaluation.heard && (
+                    <span className="text-xs font-bold bg-white/90 px-2.5 py-0.5 rounded-lg border border-black/10">
+                      Котик услышал: <b>«{evaluation.heard}»</b>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <span className="text-xs font-black bg-white/90 px-2.5 py-0.5 rounded-lg border border-black/10">
+                    Совпадение: {evaluation.score}%
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="word-reading-feedback-tts-btn"
+                    onClick={handleSpeakFeedback}
+                    className="px-2.5 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-black flex items-center gap-1 cursor-pointer shadow-2xs"
+                    title="Клавиша 2 — озвучить подсказку котика"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 text-teal-700" />
+                    <span>Озвучить (2)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Per-Letter Highlight Row */}
+              <div className="flex flex-wrap items-center justify-center gap-1 my-1.5 bg-white/80 rounded-xl p-2 border border-black/5">
+                {evaluation.charMatches.map((item, idx) => (
+                  <span
+                    key={`${item.char}-${idx}`}
+                    className={`inline-flex items-center justify-center min-w-[1.6rem] h-7 px-1.5 rounded-lg text-sm font-black border ${
+                      item.matched
+                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                        : 'bg-amber-100 text-amber-900 border-amber-300'
+                    }`}
+                  >
+                    {item.char}
+                  </span>
+                ))}
+              </div>
+
+              <p className="text-xs font-bold leading-relaxed text-center">{evaluation.feedback}</p>
+            </div>
+          )}
+
+          {/* 4. Bottom Reading Controls Bar inside Arena (swapped to the bottom per user screenshot) */}
           {!isFocusMode && (
             <div
               data-testid="word-reading-top-controls"
-              className="w-full flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-100"
+              className="w-full flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100"
             >
               {/* Left: Cat Age Progression Badge + Words Read Counter */}
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1442,419 +1879,6 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
                   </button>
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* Special Mini-Activity Prompt Banners (Sport / Math / Riddle) */}
-          {activeSportExercise && (
-            <div className="w-full bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border-2 border-emerald-300 rounded-2xl px-4 py-2 text-center shadow-2xs">
-              <div className="text-xs font-black text-emerald-800 uppercase tracking-wider">
-                💪 Спорт-минутка (2x ОПЫТ!)
-              </div>
-              <div className="text-sm sm:text-base font-black text-emerald-950">
-                {activeSportExercise.emoji} {activeSportExercise.task}
-              </div>
-            </div>
-          )}
-
-          {activeMathProblem && (
-            <div className="w-full bg-gradient-to-r from-indigo-50 via-purple-50 to-indigo-50 border-2 border-indigo-300 rounded-2xl px-4 py-2 text-center shadow-2xs">
-              <div className="text-xs font-black text-indigo-700 uppercase tracking-wider">
-                🧮 Математическая разминка (2x ОПЫТ!)
-              </div>
-              <div className="text-lg sm:text-2xl font-black text-indigo-950">
-                СКОЛЬКО БУДЕТ: <span className="text-purple-700">{activeMathProblem.question}</span> (прочитай ответ вслух)
-              </div>
-            </div>
-          )}
-
-          {activeRiddle && (
-            <div className="w-full bg-gradient-to-r from-purple-50 via-fuchsia-50 to-indigo-50 border-2 border-purple-300 rounded-2xl px-4 py-2 text-center shadow-2xs flex flex-col items-center gap-1.5">
-              <div className="flex items-center gap-2 flex-wrap justify-center">
-                <span className="text-xs font-black text-purple-800 uppercase tracking-wider">
-                  🧩 Загадка от котика (2x ОПЫТ!)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => speakRussianText(activeRiddle.question)}
-                  className="px-2 py-0.5 rounded-full bg-purple-200/80 hover:bg-purple-300 text-purple-950 text-[11px] font-black transition cursor-pointer"
-                >
-                  🔊 Послушать загадку
-                </button>
-                {riddleHintCount < activeRiddle.answer.length && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRiddleHintCount((c) => Math.min(activeRiddle.answer.length, c + 1))
-                    }
-                    className="px-2.5 py-0.5 rounded-full bg-amber-300 hover:bg-amber-400 text-amber-950 text-[11px] font-black transition cursor-pointer"
-                  >
-                    💡 Открыть букву
-                  </button>
-                )}
-              </div>
-              <div className="text-sm sm:text-base font-black text-purple-950">
-                «{activeRiddle.question}»
-              </div>
-            </div>
-          )}
-
-          {/* Main Reading Word Stage */}
-          <div className="w-full bg-gradient-to-b from-teal-50/70 via-white to-emerald-50/50 border-2 border-teal-200/90 rounded-2xl p-4 sm:p-5 flex flex-col items-center text-center relative shadow-inner">
-            <div className="flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
-              <span className="text-4xl sm:text-5xl select-none drop-shadow-xs">
-                {currentItem.emoji}
-              </span>
-              <div
-                data-testid="word-reading-target"
-                className="text-3xl sm:text-5xl font-black tracking-wider text-slate-900 select-all"
-              >
-                {displayTargetText}
-              </div>
-            </div>
-
-            {showSyllables && !isRiddleMasked && currentItem.syllables !== currentItem.word && (
-              <div className="mt-1 text-xs font-bold text-slate-500">
-                Целиком: <b className="text-slate-700">{currentItem.word}</b>
-              </div>
-            )}
-
-            {/* Russian Translation for English words */}
-            {lang === 'en' && englishTranslation && (
-              <div
-                data-testid="word-reading-en-translation"
-                className="mt-2 inline-flex items-center gap-2 px-3.5 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs sm:text-sm font-black shadow-2xs"
-              >
-                <span>🇷🇺 Перевод:</span>
-                <span className="text-indigo-700">{englishTranslation}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Primary Voice Reading Controls Row */}
-          <div className="w-full flex flex-wrap items-center justify-center gap-2">
-            {/* 1. Listen to Word */}
-            <button
-              type="button"
-              data-testid="word-reading-listen-btn"
-              onClick={handleListenWord}
-              className="px-3.5 py-2.5 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-black text-xs sm:text-sm flex items-center gap-1.5 transition active:scale-95 cursor-pointer shadow-2xs"
-              title="Клавиша 1 — послушать, как произносится слово"
-            >
-              <Volume2 className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>Послушать (1)</span>
-            </button>
-
-            {/* 3. Big Microphone Button (Click or Walkie-Talkie PTT Hold) */}
-            {speechSupported &&
-              (micMode === 'ptt' ? (
-                <button
-                  type="button"
-                  data-testid="word-reading-mic-btn"
-                  onMouseDown={() => {
-                    if (!isListening) startVoiceRecognition();
-                  }}
-                  onMouseUp={() => {
-                    if (recognitionRef.current) {
-                      recognitionRef.current.stop();
-                    }
-                  }}
-                  onMouseLeave={() => {
-                    if (isListening && recognitionRef.current) {
-                      recognitionRef.current.stop();
-                    }
-                  }}
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    if (!isListening) startVoiceRecognition();
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    if (recognitionRef.current) {
-                      recognitionRef.current.stop();
-                    }
-                  }}
-                  className={`px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-md select-none ${
-                    isListening
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-200 animate-pulse'
-                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950 border border-amber-600'
-                  }`}
-                >
-                  {isListening ? (
-                    <>
-                      <MicOff className="w-4 h-4 shrink-0" />
-                      <span>Отпусти 3 для проверки...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="w-4 h-4 shrink-0" />
-                      <span>📻 Зажми и читай (держи 3)</span>
-                    </>
-                  )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="word-reading-mic-btn"
-                  onClick={handleToggleListening}
-                  className={`px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-md ${
-                    isListening
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-200 animate-pulse'
-                      : 'bg-teal-600 hover:bg-teal-700 text-white'
-                  }`}
-                >
-                  {isListening ? (
-                    <>
-                      <MicOff className="w-4 h-4 shrink-0" />
-                      <span>Слушаю... (3 — стоп)</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="w-4 h-4 shrink-0" />
-                      <span>Нажми и читай вслух (3)</span>
-                    </>
-                  )}
-                </button>
-              ))}
-
-            {/* 4. Repeat / Reset Attempt */}
-            <button
-              type="button"
-              data-testid="word-reading-repeat-btn"
-              onClick={() => {
-                stopListening();
-                clearTimers();
-                isAdvancingRef.current = false;
-                isCompletedWordRef.current = false;
-                setEvaluation(null);
-                setMicError(null);
-                updateCatAction('idle');
-              }}
-              className="px-3 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs sm:text-sm flex items-center gap-1 transition active:scale-95 cursor-pointer"
-              title="Клавиша 4 — сбросить попытку и прочитать это слово ещё раз"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Повтор (4)</span>
-            </button>
-
-            {/* 5. Next Word */}
-            <button
-              type="button"
-              data-testid="word-reading-next-btn"
-              onClick={() => handleNextWord(false)}
-              className="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs sm:text-sm flex items-center gap-1 transition active:scale-95 cursor-pointer"
-              title="Клавиша 5 или Enter — следующее слово"
-            >
-              <span>Дальше (5)</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-
-            {/* Manual Parent Pass Button */}
-            <button
-              type="button"
-              data-testid="word-reading-manual-pass-btn"
-              onClick={handleManualParentPass}
-              className="px-3.5 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-black text-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Прочитал(а) вслух (проверка с родителем)</span>
-            </button>
-          </div>
-
-          {/* Pet Care Category Buttons Row (Случайный, Еда, Любовь, Сон, Мыть, Игра, Своё) */}
-          {!isFocusMode && (
-            <div className="w-full flex flex-wrap justify-center gap-1.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('RANDOM')}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'RANDOM'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>🎲</span> Случайный
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('HUNGER')}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'HUNGER'
-                    ? 'bg-orange-500 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>🍖</span> Еда
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('LOVE')}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'LOVE'
-                    ? 'bg-rose-500 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>❤️</span> Любовь
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('SLEEP')}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'SLEEP'
-                    ? 'bg-indigo-500 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>💤</span> Сон
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('CLEAN')}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'CLEAN'
-                    ? 'bg-sky-500 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>🚿</span> Мыть
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('HAPPINESS')}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'HAPPINESS'
-                    ? 'bg-amber-500 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>⚽</span> Игра
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCustomInput((prev) => !prev)}
-                className={`px-2.5 py-1 rounded-xl font-bold text-xs transition flex items-center gap-1 cursor-pointer ${
-                  selectedCategory === 'CUSTOM' || showCustomInput
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white/80 text-slate-700 hover:bg-white border border-slate-200'
-                }`}
-              >
-                <span>✍️</span> Своё
-              </button>
-            </div>
-          )}
-
-          {/* Custom Word Input Modal / Inline Form */}
-          {showCustomInput && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (customWordInput.trim()) {
-                  setSelectedCategory('CUSTOM');
-                  pickWordForPet('CUSTOM', customWordInput);
-                  if (isCoopRoomActive && isCoopHost) {
-                    onPublishCoopConfig?.(
-                      {
-                        mode: 'reading',
-                        readingSubMode: 'words',
-                        readingLang: lang,
-                        readingCustomText: customWordInput.trim().toUpperCase(),
-                      },
-                      false
-                    );
-                  }
-                  setShowCustomInput(false);
-                }
-              }}
-              className="w-full max-w-md flex gap-2 bg-purple-50 p-2 rounded-2xl border border-purple-200"
-            >
-              <input
-                type="text"
-                value={customWordInput}
-                onChange={(e) => setCustomWordInput(e.target.value)}
-                placeholder="Введи своё слово или фразу для чтения..."
-                maxLength={35}
-                className="flex-1 px-3 py-1.5 rounded-xl border border-purple-300 bg-white font-bold text-slate-800 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
-                autoFocus
-              />
-              <button
-                type="submit"
-                className="bg-purple-600 hover:bg-purple-700 text-white font-black px-4 py-1.5 rounded-xl text-xs transition cursor-pointer"
-              >
-                ОК
-              </button>
-            </form>
-          )}
-
-          {/* Microphone Error Notice */}
-          {micError && (
-            <div className="w-full bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2 text-xs font-bold text-center">
-              {micError}
-            </div>
-          )}
-
-          {/* Live Voice Recognition Result & Letter-by-Letter Match Card */}
-          {evaluation && (
-            <div
-              data-testid="word-reading-feedback-box"
-              className={`w-full rounded-2xl p-3 border-2 transition-all animate-fade-in ${
-                evaluation.status === 'correct'
-                  ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
-                  : evaluation.status === 'close'
-                  ? 'bg-amber-50/90 border-amber-300 text-amber-950'
-                  : 'bg-rose-50/90 border-rose-200 text-rose-950'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
-                <div className="text-xs sm:text-sm font-black flex items-center gap-2 flex-wrap">
-                  <span>
-                    {evaluation.status === 'correct'
-                      ? '🌟 Умница! Котик покормлен и доволен!'
-                      : evaluation.status === 'close'
-                      ? '🐾 Почти получилось!'
-                      : '💡 Попробуем ещё раз по слогам!'}
-                  </span>
-                  {evaluation.heard && (
-                    <span className="text-xs font-bold bg-white/90 px-2.5 py-0.5 rounded-lg border border-black/10">
-                      Котик услышал: <b>«{evaluation.heard}»</b>
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <span className="text-xs font-black bg-white/90 px-2.5 py-0.5 rounded-lg border border-black/10">
-                    Совпадение: {evaluation.score}%
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="word-reading-feedback-tts-btn"
-                    onClick={handleSpeakFeedback}
-                    className="px-2.5 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-black flex items-center gap-1 cursor-pointer shadow-2xs"
-                    title="Клавиша 2 — озвучить подсказку котика"
-                  >
-                    <Volume2 className="w-3.5 h-3.5 text-teal-700" />
-                    <span>Озвучить (2)</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Per-Letter Highlight Row */}
-              <div className="flex flex-wrap items-center justify-center gap-1 my-1.5 bg-white/80 rounded-xl p-2 border border-black/5">
-                {evaluation.charMatches.map((item, idx) => (
-                  <span
-                    key={`${item.char}-${idx}`}
-                    className={`inline-flex items-center justify-center min-w-[1.6rem] h-7 px-1.5 rounded-lg text-sm font-black border ${
-                      item.matched
-                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                        : 'bg-amber-100 text-amber-900 border-amber-300'
-                    }`}
-                  >
-                    {item.char}
-                  </span>
-                ))}
-              </div>
-
-              <p className="text-xs font-bold leading-relaxed text-center">{evaluation.feedback}</p>
             </div>
           )}
         </div>

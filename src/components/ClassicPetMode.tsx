@@ -23,7 +23,6 @@ import {
   Sparkles,
   MessageSquareHeart,
   VolumeX,
-  Dumbbell,
   RotateCcw
 } from 'lucide-react';
 import { 
@@ -1293,22 +1292,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               )
             )}
           </div>
-
-          {/* Quick finish button for physical sport exercises */}
-          {activityType === 'sport' && !waitingForConfirmation && (
-            <button
-              type="button"
-              onClick={() => {
-                setTypedChars(currentWord);
-                completeWord();
-              }}
-              className="mt-3 px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-xs sm:text-sm rounded-2xl shadow-lg shadow-emerald-200 transition transform hover:scale-105 active:scale-95 flex items-center gap-2"
-              title="Нажми, когда выполнишь упражнение"
-            >
-              <Dumbbell className="w-4 h-4" />
-              <span>Выполнил упражнение! (+2x XP) 💪</span>
-            </button>
-          )}
 
           {/* Quick theme buttons below input: Random mode button strictly placed next to Food */}
           <div className="flex items-center gap-1.5 flex-wrap justify-center mt-4">

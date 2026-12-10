@@ -258,30 +258,6 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
         >
           {getActiveModeShortTitle(currentMode, activeReadingSubMode)}
         </span>
-
-        <button
-          type="button"
-          data-testid="top-focus-mode-btn"
-          onClick={onToggleFocusMode}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-black border transition active:scale-95 cursor-pointer ${
-            isFocusMode
-              ? 'bg-teal-600 text-white border-teal-700 shadow-2xs ring-2 ring-teal-300'
-              : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-          }`}
-          title="Режим фокуса: скрыть лишние панели и оставить только игру (повторный клик или Escape — вернуть)"
-        >
-          {isFocusMode ? (
-            <>
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span>🎯 Фокус: ВКЛ</span>
-            </>
-          ) : (
-            <>
-              <Minimize2 className="w-3.5 h-3.5 text-teal-600" />
-              <span>🎯 Фокус</span>
-            </>
-          )}
-        </button>
       </div>
 
       {/* Right: Study Mic + Study/Coop Pills + Reward + Quests + Sound */}
@@ -453,6 +429,18 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
           title={soundEnabled ? 'Звук включен' : 'Звук выключен'}
         >
           {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+        </button>
+
+        {/* Focus Mode Toggle at Top-Right (left of Fullscreen button) */}
+        <button
+          type="button"
+          data-testid="top-focus-mode-btn"
+          onClick={onToggleFocusMode}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-black border bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200 transition active:scale-95 cursor-pointer"
+          title="Режим фокуса: скрыть лишние панели и оставить только игру (повторный клик или Escape — вернуть)"
+        >
+          <Minimize2 className="w-3.5 h-3.5 text-teal-600" />
+          <span>🎯 Фокус</span>
         </button>
 
         {/* Small Fullscreen Icon Button at Top-Right */}

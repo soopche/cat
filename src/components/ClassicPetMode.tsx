@@ -317,16 +317,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
   }, [currentWord, waitingForConfirmation, pickWord]);
 
-  // Idle cat blink animation
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (Math.random() < 0.15 && catAction === 'idle') {
-        setCatAction('blink');
-        setTimeout(() => setCatAction('idle'), 250);
-      }
-    }, 3500);
-    return () => clearInterval(interval);
-  }, [catAction]);
 
   // Check if a letter from the cat should arrive:
   // Arrives ONLY when a stat is very low (<= 12) AND strictly no more often than once per 60 seconds

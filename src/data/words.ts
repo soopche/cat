@@ -793,3 +793,14 @@ export function matchesRussianTypedChar(
   return false;
 }
 
+/**
+ * Counts space-separated words in a target word or phrase (minimum 1 for non-empty text).
+ * Used so 2-word and 3-word phrases in later cat stages award 2 or 3 words respectively.
+ */
+export function countWordsInPhrase(text: string): number {
+  const words = (text || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return Math.max(1, words.length);
+}

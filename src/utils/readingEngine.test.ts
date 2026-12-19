@@ -6,6 +6,7 @@ import {
   getEnglishWordTranslation,
   getReadingWordsForCatStage,
 } from '../data/readingData';
+import { countWordsInPhrase } from '../data/words';
 import {
   evaluateSpokenWord,
   computePhoneticSimilarity,
@@ -167,3 +168,13 @@ test('sanitizeCustomReadingText cleans line breaks and preserves punctuation on 
   assert.equal(tokens[2].display, 'котик!');
   assert.equal(tokens[2].clean, 'котик');
 });
+
+test('countWordsInPhrase counts space-separated words accurately for 1, 2, and 3-word phrases', () => {
+  assert.equal(countWordsInPhrase('КОТ'), 1);
+  assert.equal(countWordsInPhrase('РЫЖИЙ КОТ'), 2);
+  assert.equal(countWordsInPhrase('  ВКУСНЫЙ   СУП  '), 2);
+  assert.equal(countWordsInPhrase('БОЛЬШОЙ РЫЖИЙ КОТ'), 3);
+  assert.equal(countWordsInPhrase('ПРИСЕДАНИЯ 10'), 2);
+  assert.equal(countWordsInPhrase(''), 1);
+});
+

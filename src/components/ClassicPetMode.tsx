@@ -39,7 +39,8 @@ import {
   SPORT_EXERCISES,
   SportExercise,
   getSportExerciseGrammar,
-  isYoungCat
+  isYoungCat,
+  countWordsInPhrase
 } from '../data/words';
 import { CatAvatar, getCharacterEnvelopeSrc } from './CatAvatar';
 import { VirtualKeyboard } from './VirtualKeyboard';
@@ -147,12 +148,22 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   typedCharsRef.current = typedChars;
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const customInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!showCustomInput) return;
+    customInputRef.current?.focus();
+    const rafId = window.requestAnimationFrame(() => {
+      customInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [showCustomInput]);
 
   // Pick word logic - filters word difficulty strictly by cat appearance (displayLevel)
   const pickWord = useCallback((category: string, customWord: string | null = null) => {
     let nextWord = '';
     if (customWord) {
-      nextWord = customWord.toUpperCase().trim();
+      nextWord = customWord.toUpperCase().trim().replace(/\s+/g, ' ');
       setCurrentCategory('CUSTOM');
     } else {
       const allWords = WORD_DATABASE[category] || WORD_DATABASE['COMMANDS'];
@@ -614,17 +625,20 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       }
     }
 
-    // Notify word completion for reward timer and achievements
+    // Notify word completion for reward timer and achievements (counts 2+ words when phrase has spaces)
+    const completedWordsCount = countWordsInPhrase(currentWord);
     if (onWordCompleted) {
-      onWordCompleted(1, currentWord.length, {
+      onWordCompleted(completedWordsCount, currentWord.length, {
         category: currentCategory,
         activityType,
         completedWord: currentWord
       });
     } else if (isRewardMode) {
-      const rewardBonus = currentWord.length >= 6 ? 15 : 12;
+      const rewardBonus = (currentWord.length >= 6 ? 15 : 12) * completedWordsCount;
       onAddRewardSeconds(rewardBonus);
-      onIncrementSessionWordCount();
+      for (let i = 0; i < completedWordsCount; i++) {
+        onIncrementSessionWordCount();
+      }
     }
 
     onAddXp(gainedXp);
@@ -865,7 +879,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         setWaitingForConfirmation(false);
         return;
       }
-      if (e.key === ' ' && currentWord[typedChars.length] === ' ') {
+      if (e.key === ' ' && currentWord[typedCharsRef.current.length] === ' ') {
         e.preventDefault();
         handleCharInput(' ');
         return;
@@ -1400,20 +1414,43 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
         {/* Custom Word Modal */}
         {showCustomInput && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-200">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setShowCustomInput(false)}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (customInputValue.trim()) {
+                  pickWord('CUSTOM', customInputValue.trim());
+                  setShowCustomInput(false);
+                  setCustomInputValue('');
+                }
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-200"
+            >
               <h3 className="text-lg font-bold text-slate-800 mb-3 flex items-center gap-2">
                 <PenTool className="w-5 h-5 text-purple-600" />
                 Введи своё слово или фразу
               </h3>
               <input
+                ref={customInputRef}
+                data-testid="classic-custom-word-input"
                 type="text"
+                autoFocus
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
                 value={customInputValue}
                 onChange={(e) => setCustomInputValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setShowCustomInput(false);
+                  }
+                }}
                 placeholder="СЛОВО ИЛИ ФРАЗА"
                 className="w-full border-2 border-purple-300 rounded-2xl px-4 py-2.5 text-lg font-mono uppercase focus:border-purple-600 focus:outline-none mb-3"
               />
@@ -1421,25 +1458,19 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowCustomInput(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold cursor-pointer"
                 >
                   Отмена
                 </button>
                 <button
-                  type="button"
-                  onClick={() => {
-                    if (customInputValue.trim()) {
-                      pickWord('CUSTOM', customInputValue.trim());
-                      setShowCustomInput(false);
-                      setCustomInputValue('');
-                    }
-                  }}
-                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-md"
+                  type="submit"
+                  data-testid="classic-custom-word-submit"
+                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer"
                 >
                   Готово
                 </button>
               </div>
-            </div>
+            </form>
           </div>
         )}
 

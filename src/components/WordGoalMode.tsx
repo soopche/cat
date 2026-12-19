@@ -9,7 +9,7 @@ import {
   Play,
   Zap
 } from 'lucide-react';
-import { WORD_DATABASE, WORD_EMOJIS, formatSyllables, matchesRussianTypedChar } from '../data/words';
+import { WORD_DATABASE, WORD_EMOJIS, formatSyllables, matchesRussianTypedChar, countWordsInPhrase } from '../data/words';
 import { VirtualKeyboard } from './VirtualKeyboard';
 import { 
   playCorrectBeep, 
@@ -462,7 +462,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
       setTypedChars(newTyped);
 
       if (newTyped === currentWord) {
-        onWordCompleted?.(1, currentWord.length);
+        onWordCompleted?.(countWordsInPhrase(currentWord), currentWord.length);
         wordTransitionTimeoutRef.current = setTimeout(() => {
           nextWord();
         }, 100);

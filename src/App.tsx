@@ -944,7 +944,7 @@ export default function App() {
       const isMath = act === 'math' || cat === 'MATH';
       const isSport = act === 'sport' || cat === 'SPORT';
       const isBrainOrSport = isRiddle || isMath || isSport;
-      const isReading = cat === 'READING' || act === 'reading';
+      const isReading = cat === 'READING' || act === 'reading' || act === 'reading_word';
 
       const nextDailyWords = (sameDay ? prev.dailyWords : 0) + wordsCount;
       const prevOffset = sameDay ? Number(prev.rewardWordsOffset || 0) : 0;

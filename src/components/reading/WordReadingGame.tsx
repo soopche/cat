@@ -37,6 +37,7 @@ import {
   formatSyllables,
   generateMathProblem,
   isYoungCat,
+  countWordsInPhrase,
 } from '../../data/words';
 import {
   evaluateSpokenWord,
@@ -227,6 +228,16 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
   const isKey3HeldRef = useRef<boolean>(false);
   const recentWordsRef = useRef<string[]>([]);
   const lastCoopConfigIdRef = useRef<string>('');
+  const customInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!showCustomInput) return;
+    customInputRef.current?.focus();
+    const rafId = window.requestAnimationFrame(() => {
+      customInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [showCustomInput]);
 
   const getStatColor = (val: number) => {
     if (val > 60) return 'bg-emerald-500';
@@ -652,18 +663,18 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       const xpGain = completedWord.length * 10 * (isDoubleXp ? 2 : 1);
       onAddXp(xpGain);
 
+      const wordsInTarget = countWordsInPhrase(completedWord);
       if (isRewardMode) {
-        onAddRewardSeconds?.(isDoubleXp ? 30 : 15);
+        onAddRewardSeconds?.((isDoubleXp ? 30 : 15) * wordsInTarget);
       }
 
-      const wordsInTarget = completedWord.trim().split(/\s+/).filter(Boolean).length;
       onWordCompleted(wordsInTarget, completedWord.length, {
         category: cat,
         activityType: 'reading_word',
         completedWord,
       });
 
-      const nextCount = completedCount + 1;
+      const nextCount = completedCount + wordsInTarget;
       setCompletedCount(nextCount);
       onUpdateCoopSelfProgress?.({
         wordsCompleted: nextCount,
@@ -1591,15 +1602,24 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
                       false
                     );
                   }
+                  setCustomWordInput('');
                   setShowCustomInput(false);
                 }
               }}
               className="w-full max-w-md flex gap-2 bg-purple-50 p-2 rounded-2xl border border-purple-200"
             >
               <input
+                ref={customInputRef}
+                data-testid="reading-custom-word-input"
                 type="text"
                 value={customWordInput}
                 onChange={(e) => setCustomWordInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setShowCustomInput(false);
+                  }
+                }}
                 placeholder="Введи своё слово или фразу для чтения..."
                 maxLength={35}
                 className="flex-1 px-3 py-1.5 rounded-xl border border-purple-300 bg-white font-bold text-slate-800 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
@@ -1607,6 +1627,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
               />
               <button
                 type="submit"
+                data-testid="reading-custom-word-submit"
                 className="bg-purple-600 hover:bg-purple-700 text-white font-black px-4 py-1.5 rounded-xl text-xs transition cursor-pointer"
               >
                 ОК

@@ -15,6 +15,14 @@ import {
   sanitizeCustomReadingText,
   getSpeechLocale,
 } from './readingEngine';
+import {
+  CAT_PURR_AUDIO_SRC,
+  CAT_PURR_AUDIO_SRC_2,
+  CAT_PURR_PRESETS,
+  getMeowPitchMultiplier,
+  pickCatPurrPreset,
+  resolveCompletionCatAudio,
+} from './soundAndEffects';
 
 test('READING_WORDS includes typing database words for RU and full Russian translations for EN', () => {
   assert.ok(READING_WORDS.ru.easy.length >= 150);
@@ -177,4 +185,110 @@ test('countWordsInPhrase counts space-separated words accurately for 1, 2, and 3
   assert.equal(countWordsInPhrase('ПРИСЕДАНИЯ 10'), 2);
   assert.equal(countWordsInPhrase(''), 1);
 });
+
+test('cat meow pitch scales naturally across growth stages and 8 purr presets span both uploaded MP3 assets', () => {
+  assert.equal(
+    CAT_PURR_AUDIO_SRC,
+    '/assets/aistudio/dragon-studio-purring-cat-401727_69a46112.mp3'
+  );
+  assert.equal(
+    CAT_PURR_AUDIO_SRC_2,
+    '/assets/aistudio/universfield-purring-cat-156459_0df4bb85.mp3'
+  );
+  assert.equal(CAT_PURR_PRESETS.length, 8);
+
+  const uniqueIds = new Set(CAT_PURR_PRESETS.map((p) => p.id));
+  assert.equal(uniqueIds.size, 8);
+  assert.ok(CAT_PURR_PRESETS.filter((p) => p.src === CAT_PURR_AUDIO_SRC).length >= 3);
+  assert.ok(CAT_PURR_PRESETS.filter((p) => p.src === CAT_PURR_AUDIO_SRC_2).length >= 3);
+
+  // Non-repeating preset picker
+  const first = pickCatPurrPreset('sleepy', null, 0);
+  const second = pickCatPurrPreset('sleepy', first.id, 0);
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.mood, 'sleepy');
+  assert.equal(second.mood, 'sleepy');
+
+  const stages = ['baby', 'kitten', 'teen', 'adult', 'grown', 'smart', 'master', 'cosmic'];
+  const pitches = stages.map((stage) => getMeowPitchMultiplier(stage));
+  for (let i = 1; i < pitches.length; i++) {
+    assert.ok(
+      pitches[i] < pitches[i - 1],
+      `Expected stage ${stages[i]} pitch (${pitches[i]}) to be lower than ${stages[i - 1]} (${pitches[i - 1]})`
+    );
+  }
+  assert.equal(getMeowPitchMultiplier(undefined), 1.05);
+});
+
+test('resolveCompletionCatAudio applies category rules and prevents audio overlap on narrator praise, riddles, math, and sport', () => {
+  // LOVE: meow + purr ('love' contour)
+  const love = resolveCompletionCatAudio({
+    category: 'LOVE',
+    activityType: 'standard',
+    willNarratorPraise: false,
+  });
+  assert.equal(love.type, 'meow_and_purr');
+  assert.equal(love.meowVariant, 'love');
+
+  // COMMUNICATION: meow + purr ('chat' contour, distinct from LOVE)
+  const comm = resolveCompletionCatAudio({
+    category: 'COMMUNICATION',
+    activityType: 'standard',
+    willNarratorPraise: false,
+  });
+  assert.equal(comm.type, 'meow_and_purr');
+  assert.equal(comm.meowVariant, 'chat');
+  assert.notEqual(comm.purrMood, love.purrMood);
+
+  // SLEEP: longer purr only, NO meow
+  const sleep = resolveCompletionCatAudio({
+    category: 'SLEEP',
+    activityType: 'standard',
+    willNarratorPraise: false,
+  });
+  assert.equal(sleep.type, 'purr_only');
+  assert.equal(sleep.purrMood, 'sleepy');
+  assert.ok(sleep.purrDurationMs >= 4000);
+
+  // Other categories: NO meow; usually silent, rarely a short purr
+  const hungerUsuallySilent = resolveCompletionCatAudio({
+    category: 'HUNGER',
+    activityType: 'standard',
+    willNarratorPraise: false,
+    randomValue: 0.5,
+  });
+  assert.equal(hungerUsuallySilent.type, 'none');
+
+  const hungerRarePurr = resolveCompletionCatAudio({
+    category: 'HUNGER',
+    activityType: 'standard',
+    willNarratorPraise: false,
+    randomValue: 0.05,
+  });
+  assert.equal(hungerRarePurr.type, 'purr_only');
+  assert.ok(hungerRarePurr.purrDurationMs <= 1600);
+
+  // Narrator praise overrides even LOVE, COMMUNICATION, SLEEP -> NO cat audio overlap
+  for (const cat of ['LOVE', 'COMMUNICATION', 'SLEEP', 'HUNGER']) {
+    const withPraise = resolveCompletionCatAudio({
+      category: cat,
+      activityType: 'standard',
+      willNarratorPraise: true,
+      randomValue: 0.01,
+    });
+    assert.equal(withPraise.type, 'none', `Expected no cat audio when narrator praises in ${cat}`);
+  }
+
+  // Riddles, Math, and Sport -> strictly NO cat audio overlap
+  for (const act of ['riddle', 'math', 'sport'] as const) {
+    const special = resolveCompletionCatAudio({
+      category: act.toUpperCase(),
+      activityType: act,
+      willNarratorPraise: false,
+      randomValue: 0.01,
+    });
+    assert.equal(special.type, 'none', `Expected no cat audio on ${act}`);
+  }
+});
+
 

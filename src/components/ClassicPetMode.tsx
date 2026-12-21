@@ -53,7 +53,11 @@ import {
   playMailChime,
   playCustomOrSpeech, 
   speakRussianText,
-  saveAudioBlob 
+  saveAudioBlob,
+  playCatMeow,
+  playCatPurr,
+  stopCatPurr,
+  resolveCompletionCatAudio
 } from '../utils/soundAndEffects';
 
 interface ClassicPetModeProps {
@@ -149,6 +153,56 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const customInputRef = useRef<HTMLInputElement | null>(null);
+  const petReactionTimerRef = useRef<number | null>(null);
+  const catMeowTimerRef = useRef<number | null>(null);
+  const [petReactionKey, setPetReactionKey] = useState<number>(0);
+  const [petReactionText, setPetReactionText] = useState<string>('Мур-мяу! 💛');
+
+  useEffect(() => {
+    if (!soundEnabled) {
+      stopCatPurr();
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    return () => {
+      stopCatPurr();
+      if (petReactionTimerRef.current !== null) {
+        window.clearTimeout(petReactionTimerRef.current);
+      }
+      if (catMeowTimerRef.current !== null) {
+        window.clearTimeout(catMeowTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handlePetCatClick = useCallback(() => {
+    const reactions = ['Мур-мяу! 💛', 'Мяу~ 🐾', 'Муррр! 💕', 'Мяу-мяу! ✨'];
+    const chosenReaction = reactions[Math.floor(Math.random() * reactions.length)];
+    setPetReactionText(chosenReaction);
+    setPetReactionKey((prev) => prev + 1);
+
+    const isSpeechActive =
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      window.speechSynthesis.speaking;
+
+    if (soundEnabled && !isSpeechActive) {
+      const petVariants = ['pet', 'love', 'chat'] as const;
+      const chosenMeow = petVariants[Math.floor(Math.random() * petVariants.length)];
+      playCatMeow(chosenMeow, displayLevel);
+      playCatPurr({ durationMs: 2500, peakVolume: 0.56, mood: 'any', stage: displayLevel });
+    }
+
+    setCatAction('love');
+    if (petReactionTimerRef.current !== null) {
+      window.clearTimeout(petReactionTimerRef.current);
+    }
+    petReactionTimerRef.current = window.setTimeout(() => {
+      setPetReactionKey(0);
+      setCatAction((prev) => (prev === 'love' ? 'idle' : prev));
+    }, 1900);
+  }, [soundEnabled, displayLevel]);
 
   useEffect(() => {
     if (!showCustomInput) return;
@@ -465,6 +519,11 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     wordStartTimeRef.current = Date.now();
     setWaitingForConfirmation(false);
     setCatAction('smart');
+    if (catMeowTimerRef.current !== null) {
+      window.clearTimeout(catMeowTimerRef.current);
+      catMeowTimerRef.current = null;
+    }
+    stopCatPurr();
     if (soundEnabled) {
       speakRussianText(`Загадка! ${riddle.question}`);
     }
@@ -491,6 +550,11 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     wordStartTimeRef.current = Date.now();
     setWaitingForConfirmation(false);
     setCatAction('smart');
+    if (catMeowTimerRef.current !== null) {
+      window.clearTimeout(catMeowTimerRef.current);
+      catMeowTimerRef.current = null;
+    }
+    stopCatPurr();
     if (soundEnabled) {
       speakRussianText(`Математика! Сколько будет ${spokenEquation}?`);
     }
@@ -533,6 +597,11 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     wordStartTimeRef.current = Date.now();
     setWaitingForConfirmation(false);
     setCatAction('jump');
+    if (catMeowTimerRef.current !== null) {
+      window.clearTimeout(catMeowTimerRef.current);
+      catMeowTimerRef.current = null;
+    }
+    stopCatPurr();
     if (soundEnabled) {
       speakRussianText(phrase);
     }
@@ -618,10 +687,46 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
     if (soundEnabled) {
       playSuccessFanfare();
-      if ((wordsTypedCount + 1) % 6 === 0 && activityType === 'standard') {
+      if (catMeowTimerRef.current !== null) {
+        window.clearTimeout(catMeowTimerRef.current);
+        catMeowTimerRef.current = null;
+      }
+
+      const willNarratorPraise = (wordsTypedCount + 1) % 6 === 0 && activityType === 'standard';
+      if (willNarratorPraise) {
+        stopCatPurr();
         const randMotiv = MOTIVATIONS[Math.floor(Math.random() * MOTIVATIONS.length)];
         setMessage(randMotiv);
         playCustomOrSpeech(randMotiv);
+      } else {
+        const catAudio = resolveCompletionCatAudio({
+          category: currentCategory,
+          activityType,
+          willNarratorPraise: false,
+        });
+
+        if (catAudio.type === 'meow_and_purr') {
+          catMeowTimerRef.current = window.setTimeout(() => {
+            playCatMeow(catAudio.meowVariant, displayLevel);
+            playCatPurr({
+              durationMs: catAudio.purrDurationMs,
+              peakVolume: catAudio.purrVolume,
+              mood: catAudio.purrMood,
+              stage: displayLevel,
+            });
+          }, 220);
+        } else if (catAudio.type === 'purr_only') {
+          catMeowTimerRef.current = window.setTimeout(() => {
+            playCatPurr({
+              durationMs: catAudio.purrDurationMs,
+              peakVolume: catAudio.purrVolume,
+              mood: catAudio.purrMood,
+              stage: displayLevel,
+            });
+          }, 220);
+        } else {
+          stopCatPurr();
+        }
       }
     }
 
@@ -648,6 +753,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     currentWord, 
     hintKey, 
     soundEnabled, 
+    displayLevel,
     wordsTypedCount, 
     isRewardMode, 
     onAddRewardSeconds, 
@@ -1104,6 +1210,9 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               category={currentCategory}
               hideWordEmoji={activityType === 'riddle' && typedChars.length === 0 && !waitingForConfirmation}
               emojiOverride={activityType === 'riddle' ? activeRiddle?.emoji : undefined}
+              onClick={handlePetCatClick}
+              petReactionKey={petReactionKey}
+              petReactionText={petReactionText}
             />
           </div>
 

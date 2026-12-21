@@ -241,6 +241,9 @@ interface CatAvatarProps {
   scaleOverride?: number;
   hideWordEmoji?: boolean;
   emojiOverride?: string;
+  onClick?: () => void;
+  petReactionKey?: number;
+  petReactionText?: string;
 }
 
 export const CatAvatar: React.FC<CatAvatarProps> = ({
@@ -251,6 +254,9 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
   scaleOverride,
   hideWordEmoji = false,
   emojiOverride,
+  onClick,
+  petReactionKey = 0,
+  petReactionText = 'Мур-мяу! 💛',
 }) => {
   const showEmoji = action !== 'idle' && action !== 'blink' && category !== 'QUIZ' && !hideWordEmoji;
   const activeEmoji = showEmoji ? (emojiOverride || WORD_EMOJIS[currentWord] || '') : '';
@@ -335,7 +341,24 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
     <div
       data-testid="kitten-illustrated-container"
       data-stage={stage}
-      className="relative select-none flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64"
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      title={onClick ? 'Погладить котика 🐾' : undefined}
+      onMouseDown={onClick ? (e) => e.preventDefault() : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      className={`relative select-none flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64 ${
+        onClick ? 'cursor-pointer group transition-transform active:scale-95' : ''
+      }`}
       style={{ transform: `scale(${finalScale})` }}
     >
       {/* Soft elliptical shadow under the paws — animated strictly via transform & opacity */}
@@ -363,8 +386,21 @@ export const CatAvatar: React.FC<CatAvatarProps> = ({
         src={spriteSrc}
         alt={charLabel}
         draggable={false}
-        className={`relative z-10 w-full h-full object-contain select-none pointer-events-none drop-shadow-md ${spriteAnimClass}`}
+        className={`relative z-10 w-full h-full object-contain select-none pointer-events-none drop-shadow-md ${spriteAnimClass} ${
+          onClick ? 'group-hover:brightness-[1.03]' : ''
+        }`}
       />
+
+      {/* Floating pet reaction badge when child clicks/pets the cat */}
+      {petReactionKey > 0 && (
+        <div
+          key={petReactionKey}
+          data-testid="cat-pet-reaction-badge"
+          className="absolute -top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-white/95 border-2 border-amber-300 shadow-md text-xs font-black text-amber-900 whitespace-nowrap animate-reward-pop-in pointer-events-none select-none"
+        >
+          {petReactionText}
+        </div>
+      )}
 
       {/* Floating word emoji bubble when active */}
       {activeEmoji && (

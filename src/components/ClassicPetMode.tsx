@@ -156,6 +156,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const customInputRef = useRef<HTMLInputElement | null>(null);
   const petReactionTimerRef = useRef<number | null>(null);
   const catMeowTimerRef = useRef<number | null>(null);
+  const lastMotivationIdxRef = useRef<number>(-1);
   const [petReactionKey, setPetReactionKey] = useState<number>(0);
   const [petReactionText, setPetReactionText] = useState<string>('Мур-мяу! 💛');
 
@@ -695,10 +696,15 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         catMeowTimerRef.current = null;
       }
 
-      const willNarratorPraise = (wordsTypedCount + 1) % 6 === 0 && activityType === 'standard';
+      const willNarratorPraise = (wordsTypedCount + 1) % 12 === 0 && activityType === 'standard';
       if (willNarratorPraise) {
         stopCatPurr();
-        const randMotiv = MOTIVATIONS[Math.floor(Math.random() * MOTIVATIONS.length)];
+        let idx = Math.floor(Math.random() * MOTIVATIONS.length);
+        if (MOTIVATIONS.length > 1 && idx === lastMotivationIdxRef.current) {
+          idx = (idx + 1) % MOTIVATIONS.length;
+        }
+        lastMotivationIdxRef.current = idx;
+        const randMotiv = MOTIVATIONS[idx];
         setMessage(randMotiv);
         playCustomOrSpeech(randMotiv);
       } else {

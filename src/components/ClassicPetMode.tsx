@@ -971,6 +971,18 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           setWaitingForConfirmation(false);
           return;
         }
+        if (e.key === '5' || e.code === 'Digit5' || e.code === 'Numpad5') {
+          e.preventDefault();
+          setIsRandomMode(false);
+          setRandomWordCounter(0);
+          setActivityType('standard');
+          setActiveRiddle(null);
+          setActiveSportExercise(null);
+          setIsDoubleXp(false);
+          setIsQuizMode(false);
+          setShowCustomInput(true);
+          return;
+        }
       }
 
       if (waitingForConfirmation && e.key === 'Enter') {
@@ -1500,6 +1512,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </button>
             <button
               type="button"
+              title="Ввести своё слово (Alt + 5)"
               onClick={() => {
                 setIsRandomMode(false);
                 setRandomWordCounter(0);

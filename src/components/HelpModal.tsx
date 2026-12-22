@@ -166,6 +166,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
                 <b>Alt + 4</b>: Начать ввод текущего слова сначала
               </span>
               <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
+                <b>Alt + 5</b>: Открыть ввод своего слова («Своё»)
+              </span>
+              <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">
                 <b>Enter</b>: Отправить сообщение в чате / подтвердить слово
               </span>
               <span className="bg-slate-100 p-2 rounded-xl font-mono text-slate-700">

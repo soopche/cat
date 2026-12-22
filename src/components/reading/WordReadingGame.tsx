@@ -892,6 +892,12 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
       if (isTypingInInput(e.target)) return;
       if (e.ctrlKey || e.metaKey) return;
 
+      if (e.altKey && (e.code === 'Digit5' || e.code === 'Numpad5' || e.key === '5')) {
+        e.preventDefault();
+        setShowCustomInput(true);
+        return;
+      }
+
       if (e.code === 'Digit1' || e.code === 'Numpad1') {
         e.preventDefault();
         handleListenWord();
@@ -1572,6 +1578,7 @@ export const WordReadingGame: React.FC<WordReadingGameProps> = ({
             </button>
             <button
               type="button"
+              title="Ввести своё слово (Alt + 5)"
               onClick={() => setShowCustomInput((prev) => !prev)}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
                 selectedCategory === 'CUSTOM' || showCustomInput

@@ -186,14 +186,14 @@ test('countWordsInPhrase counts space-separated words accurately for 1, 2, and 3
   assert.equal(countWordsInPhrase(''), 1);
 });
 
-test('cat meow pitch scales naturally across growth stages and 8 purr presets span both uploaded MP3 assets', () => {
+test('cat meow pitch scales naturally across growth stages and 8 purr presets span both production-safe MP3 assets', () => {
   assert.equal(
     CAT_PURR_AUDIO_SRC,
-    '/assets/aistudio/dragon-studio-purring-cat-401727_69a46112.mp3'
+    '/assets/audio/cat-purr-1.mp3'
   );
   assert.equal(
     CAT_PURR_AUDIO_SRC_2,
-    '/assets/aistudio/universfield-purring-cat-156459_0df4bb85.mp3'
+    '/assets/audio/cat-purr-2.mp3'
   );
   assert.equal(CAT_PURR_PRESETS.length, 8);
 

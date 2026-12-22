@@ -57,6 +57,7 @@ import {
   playCatMeow,
   playCatPurr,
   stopCatPurr,
+  preloadCatPurrAudio,
   resolveCompletionCatAudio
 } from '../utils/soundAndEffects';
 
@@ -165,7 +166,14 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   }, [soundEnabled]);
 
   useEffect(() => {
+    const primeAudio = () => {
+      preloadCatPurrAudio();
+    };
+    window.addEventListener('pointerdown', primeAudio, { once: true });
+    window.addEventListener('keydown', primeAudio, { once: true });
     return () => {
+      window.removeEventListener('pointerdown', primeAudio);
+      window.removeEventListener('keydown', primeAudio);
       stopCatPurr();
       if (petReactionTimerRef.current !== null) {
         window.clearTimeout(petReactionTimerRef.current);
@@ -182,16 +190,11 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setPetReactionText(chosenReaction);
     setPetReactionKey((prev) => prev + 1);
 
-    const isSpeechActive =
-      typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
-      window.speechSynthesis.speaking;
-
-    if (soundEnabled && !isSpeechActive) {
+    if (soundEnabled) {
       const petVariants = ['pet', 'love', 'chat'] as const;
       const chosenMeow = petVariants[Math.floor(Math.random() * petVariants.length)];
       playCatMeow(chosenMeow, displayLevel);
-      playCatPurr({ durationMs: 2500, peakVolume: 0.56, mood: 'any', stage: displayLevel });
+      playCatPurr({ durationMs: 2600, peakVolume: 0.68, mood: 'any', stage: displayLevel });
     }
 
     setCatAction('love');

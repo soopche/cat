@@ -169,8 +169,21 @@ export const playMailChime = () => {
 };
 
 // --- Pleasant Cat Meow & Real Cat Purring Audio ---
-export const CAT_PURR_AUDIO_SRC = '/assets/aistudio/dragon-studio-purring-cat-401727_69a46112.mp3';
-export const CAT_PURR_AUDIO_SRC_2 = '/assets/aistudio/universfield-purring-cat-156459_0df4bb85.mp3';
+const getAssetBasePrefix = (): string => {
+  try {
+    const base = (import.meta as unknown as { env?: { BASE_URL?: string } })?.env?.BASE_URL;
+    if (typeof base === 'string' && base.length > 0) {
+      return base.endsWith('/') ? base : `${base}/`;
+    }
+  } catch {
+    // Node test environment
+  }
+  return '/';
+};
+
+// Stored under public/assets/audio/ so production builds (vite build -> dist/) always include both MP3 files
+export const CAT_PURR_AUDIO_SRC = `${getAssetBasePrefix()}assets/audio/cat-purr-1.mp3`;
+export const CAT_PURR_AUDIO_SRC_2 = `${getAssetBasePrefix()}assets/audio/cat-purr-2.mp3`;
 
 export type CatMeowVariant = 'pet' | 'love' | 'chat' | 'happy' | 'excited';
 export type CatPurrMood = 'any' | 'cozy' | 'playful' | 'sleepy';
@@ -286,8 +299,8 @@ export const resolveCompletionCatAudio = (params: {
       type: 'meow_and_purr',
       meowVariant: 'love',
       purrMood: 'cozy',
-      purrDurationMs: 2300,
-      purrVolume: 0.48,
+      purrDurationMs: 2400,
+      purrVolume: 0.64,
     };
   }
 
@@ -296,8 +309,8 @@ export const resolveCompletionCatAudio = (params: {
       type: 'meow_and_purr',
       meowVariant: 'chat',
       purrMood: 'playful',
-      purrDurationMs: 2050,
-      purrVolume: 0.45,
+      purrDurationMs: 2150,
+      purrVolume: 0.60,
     };
   }
 
@@ -306,7 +319,7 @@ export const resolveCompletionCatAudio = (params: {
       type: 'purr_only',
       purrMood: 'sleepy',
       purrDurationMs: 4200,
-      purrVolume: 0.50,
+      purrVolume: 0.68,
     };
   }
 
@@ -316,8 +329,8 @@ export const resolveCompletionCatAudio = (params: {
     return {
       type: 'purr_only',
       purrMood: 'any',
-      purrDurationMs: 1400,
-      purrVolume: 0.36,
+      purrDurationMs: 1500,
+      purrVolume: 0.50,
     };
   }
 
@@ -325,10 +338,55 @@ export const resolveCompletionCatAudio = (params: {
 };
 
 const purrAudioPool = new Map<string, HTMLAudioElement>();
+const purrBufferCache = new Map<string, AudioBuffer>();
+const purrBufferInFlight = new Map<string, Promise<AudioBuffer | null>>();
 let activePurrAudio: HTMLAudioElement | null = null;
+let activePurrSource: AudioBufferSourceNode | null = null;
+let activePurrGain: GainNode | null = null;
 let lastPurrPresetId: string | null = null;
 let purrFadeTimer: number | null = null;
 let purrStopTimer: number | null = null;
+
+const loadPurrBuffer = (src: string): Promise<AudioBuffer | null> => {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return Promise.resolve(null);
+  }
+  const cached = purrBufferCache.get(src);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = purrBufferInFlight.get(src);
+  if (pending) return pending;
+
+  const promise = (async () => {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return null;
+      const res = await fetch(src);
+      if (!res.ok) return null;
+      const arrayBuffer = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+      purrBufferCache.set(src, decoded);
+      return decoded;
+    } catch {
+      return null;
+    } finally {
+      purrBufferInFlight.delete(src);
+    }
+  })();
+
+  purrBufferInFlight.set(src, promise);
+  return promise;
+};
+
+/**
+ * Preloads & decodes both real cat purring MP3 files into Web Audio buffers
+ * so purring never fails autoplay checks inside timers on deployed websites.
+ */
+export const preloadCatPurrAudio = () => {
+  if (typeof window === 'undefined') return;
+  void loadPurrBuffer(CAT_PURR_AUDIO_SRC);
+  void loadPurrBuffer(CAT_PURR_AUDIO_SRC_2);
+};
 
 export const stopCatPurr = () => {
   if (purrFadeTimer !== null) {
@@ -338,6 +396,20 @@ export const stopCatPurr = () => {
   if (purrStopTimer !== null) {
     window.clearTimeout(purrStopTimer);
     purrStopTimer = null;
+  }
+  if (activePurrSource) {
+    try {
+      if (activePurrGain && audioCtx) {
+        const now = audioCtx.currentTime;
+        activePurrGain.gain.cancelScheduledValues(now);
+        activePurrGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      }
+      activePurrSource.stop(audioCtx ? audioCtx.currentTime + 0.05 : undefined);
+    } catch {
+      // ignore if already stopped
+    }
+    activePurrSource = null;
+    activePurrGain = null;
   }
   if (activePurrAudio) {
     try {
@@ -367,13 +439,15 @@ export interface PlayCatPurrOptions {
 
 /**
  * Plays a smoothly faded, subtly pitch-shifted excerpt from one of the 8 real cat purr presets.
+ * Prefers Web Audio AudioBufferSourceNode (works reliably inside timers & across all browsers)
+ * with seamless fallback to HTMLAudioElement while buffers decode on first playback.
  */
 export const playCatPurr = (
   durationOrOptions: number | PlayCatPurrOptions = 2400,
-  peakVolumeArg: number = 0.52
+  peakVolumeArg: number = 0.65
 ): CatPurrPreset | null => {
   try {
-    if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+    if (typeof window === 'undefined') return null;
     stopCatPurr();
 
     const opts: PlayCatPurrOptions =
@@ -382,20 +456,11 @@ export const playCatPurr = (
         : durationOrOptions;
 
     const durationMs = opts.durationMs ?? 2400;
-    const peakVolume = opts.peakVolume ?? 0.52;
+    const peakVolume = opts.peakVolume ?? 0.65;
     const mood = opts.mood ?? 'any';
 
     const preset = pickCatPurrPreset(mood, lastPurrPresetId);
     lastPurrPresetId = preset.id;
-
-    let audio = purrAudioPool.get(preset.src);
-    if (!audio) {
-      audio = new Audio(preset.src);
-      audio.preload = 'auto';
-      purrAudioPool.set(preset.src, audio);
-    }
-
-    audio.loop = true;
 
     // Gentle pitch-shift: preset pitch + subtle stage nuance + tiny organic jitter
     const stagePitchNudge =
@@ -408,6 +473,73 @@ export const playCatPurr = (
         : 1.0;
     const microJitter = 0.985 + Math.random() * 0.03;
     const finalRate = Math.max(0.85, Math.min(1.18, preset.pitchRate * stagePitchNudge * microJitter));
+    const clampedPeak = Math.max(0.08, Math.min(0.95, peakVolume));
+
+    const playWithWebAudio = (ctx: AudioContext, buffer: AudioBuffer) => {
+      const startWebAudio = () => {
+        const now = ctx.currentTime;
+        const durationSec = durationMs / 1000;
+        const fadeInSec = Math.min(0.28, durationSec * 0.18);
+        const fadeOutSec = Math.min(0.68, durationSec * 0.30);
+
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.playbackRate.setValueAtTime(finalRate, now);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(clampedPeak, now + fadeInSec);
+        gain.gain.setValueAtTime(clampedPeak, Math.max(now + fadeInSec, now + durationSec - fadeOutSec));
+        gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+
+        source.connect(gain);
+        gain.connect(ctx.destination);
+
+        const offsetJitter = (Math.random() - 0.5) * 0.35;
+        const desired = Math.max(0, preset.startSec + offsetJitter);
+        const safeStart = buffer.duration > 1 ? desired % Math.max(0.5, buffer.duration - 0.4) : 0;
+
+        activePurrSource = source;
+        activePurrGain = gain;
+        source.onended = () => {
+          if (activePurrSource === source) {
+            activePurrSource = null;
+            activePurrGain = null;
+          }
+        };
+
+        source.start(now, safeStart);
+        source.stop(now + durationSec + 0.05);
+      };
+
+      if (ctx.state === 'suspended') {
+        void ctx.resume().then(startWebAudio).catch(() => {});
+      } else {
+        startWebAudio();
+      }
+    };
+
+    const ctx = getAudioContext();
+    const cachedBuffer = purrBufferCache.get(preset.src);
+    if (ctx && cachedBuffer) {
+      playWithWebAudio(ctx, cachedBuffer);
+      return preset;
+    }
+
+    // Start decoding both files in the background for crisp Web Audio playback on next plays
+    preloadCatPurrAudio();
+
+    if (typeof Audio === 'undefined') return preset;
+
+    let audio = purrAudioPool.get(preset.src);
+    if (!audio) {
+      audio = new Audio(preset.src);
+      audio.preload = 'auto';
+      purrAudioPool.set(preset.src, audio);
+    }
+
+    audio.loop = true;
 
     const pitchedAudio = audio as HTMLAudioElement & {
       preservesPitch?: boolean;
@@ -440,14 +572,21 @@ export const playCatPurr = (
       audio.addEventListener('loadedmetadata', applyStartOffset, { once: true });
     }
 
-    const clampedPeak = Math.max(0.05, Math.min(0.85, peakVolume));
-    audio.volume = 0.02;
+    audio.volume = 0.04;
     activePurrAudio = audio;
 
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
-        // Ignore autoplay restrictions before user gesture
+        // If HTMLAudio autoplay is blocked inside a timer, fall back to Web Audio once decoded
+        if (ctx) {
+          void loadPurrBuffer(preset.src).then((buf) => {
+            if (buf && activePurrAudio === audio) {
+              activePurrAudio = null;
+              playWithWebAudio(ctx, buf);
+            }
+          });
+        }
       });
     }
 
@@ -459,7 +598,7 @@ export const playCatPurr = (
       if (!activePurrAudio) return;
       const elapsed = Date.now() - startedAt;
       if (elapsed < fadeInMs) {
-        activePurrAudio.volume = Math.max(0.01, (elapsed / fadeInMs) * clampedPeak);
+        activePurrAudio.volume = Math.max(0.02, (elapsed / fadeInMs) * clampedPeak);
       } else if (elapsed > durationMs - fadeOutMs) {
         const remaining = Math.max(0, durationMs - elapsed);
         activePurrAudio.volume = Math.max(0.001, (remaining / fadeOutMs) * clampedPeak);
@@ -480,7 +619,7 @@ export const playCatPurr = (
 };
 
 /**
- * Synthesizes a soft, pleasant, musical cat "мяу" with distinct contours for:
+ * Synthesizes a clear, warm, pleasant musical cat "мяу" with distinct contours for:
  * - 'pet'  : warm gentle meow when petting the cat
  * - 'love' : tender, affectionate melodic "мя~ау"
  * - 'chat' : lively, inquisitive conversational "м-яу!" (distinct from 'love')
@@ -490,123 +629,142 @@ export const playCatMeow = (variant: CatMeowVariant = 'pet', stage?: string) => 
     const ctx = getAudioContext();
     if (!ctx) return;
 
-    const now = ctx.currentTime;
-    const stageMul = getMeowPitchMultiplier(stage);
-    const jitter = 0.95 + Math.random() * 0.10;
-    const mul = stageMul * jitter;
+    const scheduleMeow = () => {
+      const now = ctx.currentTime;
+      const stageMul = getMeowPitchMultiplier(stage);
+      const jitter = 0.95 + Math.random() * 0.10;
+      const mul = stageMul * jitter;
 
-    const duration =
-      variant === 'love'
-        ? 0.56
-        : variant === 'chat'
-        ? 0.38
-        : variant === 'excited'
-        ? 0.50
-        : variant === 'happy'
-        ? 0.44
-        : 0.46;
+      const duration =
+        variant === 'love'
+          ? 0.56
+          : variant === 'chat'
+          ? 0.40
+          : variant === 'excited'
+          ? 0.50
+          : variant === 'happy'
+          ? 0.44
+          : 0.48;
 
-    // Warm voiced source: triangle fundamental + soft sawtooth harmonic
-    const oscMain = ctx.createOscillator();
-    const oscHarm = ctx.createOscillator();
-    const vibOsc = ctx.createOscillator();
-    const vibGain = ctx.createGain();
+      // Warm voiced source: triangle fundamental + soft sawtooth harmonic
+      const oscMain = ctx.createOscillator();
+      const oscHarm = ctx.createOscillator();
+      const vibOsc = ctx.createOscillator();
+      const vibGain = ctx.createGain();
 
-    oscMain.type = 'triangle';
-    oscHarm.type = 'sawtooth';
-    vibOsc.type = 'sine';
-    vibOsc.frequency.setValueAtTime(variant === 'love' ? 5.6 : variant === 'chat' ? 7.2 : 6.2, now);
-    vibGain.gain.setValueAtTime((variant === 'love' ? 12 : 9) * mul, now);
+      oscMain.type = 'triangle';
+      oscHarm.type = 'sawtooth';
+      vibOsc.type = 'sine';
+      vibOsc.frequency.setValueAtTime(variant === 'love' ? 5.6 : variant === 'chat' ? 7.2 : 6.2, now);
+      vibGain.gain.setValueAtTime((variant === 'love' ? 12 : 9) * mul, now);
 
-    let startFreq: number;
-    let peakFreq: number;
-    let endFreq: number;
-    let peakPoint = 0.34;
+      let startFreq: number;
+      let peakFreq: number;
+      let endFreq: number;
+      let peakPoint = 0.34;
 
-    if (variant === 'love') {
-      // Soft, tender rising-then-melting sigh ("мя~ау")
-      startFreq = 440 * mul;
-      peakFreq = 720 * mul;
-      endFreq = 390 * mul;
-      peakPoint = 0.40;
-    } else if (variant === 'chat') {
-      // Bright, curious conversational chirp-meow with an upbeat question lift ("м-яу?")
-      startFreq = 520 * mul;
-      peakFreq = 830 * mul;
-      endFreq = 660 * mul;
-      peakPoint = 0.52;
-    } else if (variant === 'excited') {
-      startFreq = 540 * mul;
-      peakFreq = 840 * mul;
-      endFreq = 580 * mul;
-    } else if (variant === 'happy') {
-      startFreq = 500 * mul;
-      peakFreq = 760 * mul;
-      endFreq = 520 * mul;
+      if (variant === 'love') {
+        // Soft, tender rising-then-melting sigh ("мя~ау")
+        startFreq = 440 * mul;
+        peakFreq = 720 * mul;
+        endFreq = 390 * mul;
+        peakPoint = 0.40;
+      } else if (variant === 'chat') {
+        // Bright, curious conversational chirp-meow with an upbeat question lift ("м-яу?")
+        startFreq = 520 * mul;
+        peakFreq = 830 * mul;
+        endFreq = 660 * mul;
+        peakPoint = 0.52;
+      } else if (variant === 'excited') {
+        startFreq = 540 * mul;
+        peakFreq = 840 * mul;
+        endFreq = 580 * mul;
+      } else if (variant === 'happy') {
+        startFreq = 500 * mul;
+        peakFreq = 760 * mul;
+        endFreq = 520 * mul;
+      } else {
+        startFreq = 460 * mul;
+        peakFreq = 700 * mul;
+        endFreq = 420 * mul;
+      }
+
+      oscMain.frequency.setValueAtTime(startFreq, now);
+      oscMain.frequency.exponentialRampToValueAtTime(peakFreq, now + duration * peakPoint);
+      oscMain.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+
+      oscHarm.frequency.setValueAtTime(startFreq * 1.003, now);
+      oscHarm.frequency.exponentialRampToValueAtTime(peakFreq * 1.003, now + duration * peakPoint);
+      oscHarm.frequency.exponentialRampToValueAtTime(endFreq * 1.003, now + duration);
+
+      vibOsc.connect(vibGain);
+      vibGain.connect(oscMain.frequency);
+      vibGain.connect(oscHarm.frequency);
+
+      // Parallel chain: warm fundamental body + expressive vocal formant so meow is clear & full-bodied
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(variant === 'love' ? 0.42 : 0.36, now);
+
+      const mainMix = ctx.createGain();
+      const harmMix = ctx.createGain();
+      mainMix.gain.setValueAtTime(0.85, now);
+      harmMix.gain.setValueAtTime(variant === 'chat' ? 0.36 : 0.28, now);
+
+      oscMain.connect(bodyGain);
+      oscMain.connect(mainMix);
+      oscHarm.connect(harmMix);
+
+      // Vocal-tract formant filter ("м-я-а-у")
+      const formant1 = ctx.createBiquadFilter();
+      formant1.type = 'bandpass';
+      formant1.Q.setValueAtTime(variant === 'chat' ? 2.4 : 2.0, now);
+      formant1.frequency.setValueAtTime((variant === 'chat' ? 780 : 680) * mul, now);
+      formant1.frequency.exponentialRampToValueAtTime(
+        (variant === 'chat' ? 1480 : 1280) * mul,
+        now + duration * peakPoint
+      );
+      formant1.frequency.exponentialRampToValueAtTime(
+        (variant === 'chat' ? 880 : 590) * mul,
+        now + duration
+      );
+
+      const formantBoost = ctx.createGain();
+      formantBoost.gain.setValueAtTime(1.35, now);
+
+      const warmthLowpass = ctx.createBiquadFilter();
+      warmthLowpass.type = 'lowpass';
+      warmthLowpass.frequency.setValueAtTime(variant === 'love' ? 2500 : 2900, now);
+
+      const env = ctx.createGain();
+      const peakAmp = variant === 'pet' ? 0.46 : variant === 'love' ? 0.42 : 0.44;
+      env.gain.setValueAtTime(0.001, now);
+      env.gain.linearRampToValueAtTime(peakAmp, now + (variant === 'chat' ? 0.045 : 0.065));
+      env.gain.exponentialRampToValueAtTime(peakAmp * 0.86, now + duration * 0.58);
+      env.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      mainMix.connect(formant1);
+      harmMix.connect(formant1);
+      formant1.connect(formantBoost);
+      formantBoost.connect(warmthLowpass);
+      bodyGain.connect(warmthLowpass);
+      warmthLowpass.connect(env);
+      env.connect(ctx.destination);
+
+      oscMain.start(now);
+      oscHarm.start(now);
+      vibOsc.start(now);
+
+      const stopTime = now + duration + 0.03;
+      oscMain.stop(stopTime);
+      oscHarm.stop(stopTime);
+      vibOsc.stop(stopTime);
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(scheduleMeow).catch(() => {});
     } else {
-      startFreq = 460 * mul;
-      peakFreq = 690 * mul;
-      endFreq = 415 * mul;
+      scheduleMeow();
     }
-
-    oscMain.frequency.setValueAtTime(startFreq, now);
-    oscMain.frequency.exponentialRampToValueAtTime(peakFreq, now + duration * peakPoint);
-    oscMain.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
-
-    oscHarm.frequency.setValueAtTime(startFreq * 1.003, now);
-    oscHarm.frequency.exponentialRampToValueAtTime(peakFreq * 1.003, now + duration * peakPoint);
-    oscHarm.frequency.exponentialRampToValueAtTime(endFreq * 1.003, now + duration);
-
-    vibOsc.connect(vibGain);
-    vibGain.connect(oscMain.frequency);
-    vibGain.connect(oscHarm.frequency);
-
-    const mainMix = ctx.createGain();
-    const harmMix = ctx.createGain();
-    mainMix.gain.setValueAtTime(variant === 'love' ? 0.80 : 0.74, now);
-    harmMix.gain.setValueAtTime(variant === 'chat' ? 0.25 : 0.19, now);
-    oscMain.connect(mainMix);
-    oscHarm.connect(harmMix);
-
-    // Vocal-tract formant filter ("м-я-а-у")
-    const formant1 = ctx.createBiquadFilter();
-    formant1.type = 'bandpass';
-    formant1.Q.setValueAtTime(variant === 'chat' ? 3.0 : 2.5, now);
-    formant1.frequency.setValueAtTime((variant === 'chat' ? 780 : 680) * mul, now);
-    formant1.frequency.exponentialRampToValueAtTime(
-      (variant === 'chat' ? 1480 : 1280) * mul,
-      now + duration * peakPoint
-    );
-    formant1.frequency.exponentialRampToValueAtTime(
-      (variant === 'chat' ? 880 : 590) * mul,
-      now + duration
-    );
-
-    const warmthLowpass = ctx.createBiquadFilter();
-    warmthLowpass.type = 'lowpass';
-    warmthLowpass.frequency.setValueAtTime(variant === 'love' ? 2100 : 2500, now);
-
-    const env = ctx.createGain();
-    const peakAmp = variant === 'pet' ? 0.23 : variant === 'love' ? 0.20 : 0.21;
-    env.gain.setValueAtTime(0.001, now);
-    env.gain.linearRampToValueAtTime(peakAmp, now + (variant === 'chat' ? 0.045 : 0.07));
-    env.gain.exponentialRampToValueAtTime(peakAmp * 0.85, now + duration * 0.58);
-    env.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-    mainMix.connect(formant1);
-    harmMix.connect(formant1);
-    formant1.connect(warmthLowpass);
-    warmthLowpass.connect(env);
-    env.connect(ctx.destination);
-
-    oscMain.start(now);
-    oscHarm.start(now);
-    vibOsc.start(now);
-
-    const stopTime = now + duration + 0.03;
-    oscMain.stop(stopTime);
-    oscHarm.stop(stopTime);
-    vibOsc.stop(stopTime);
   } catch (e) {
     console.warn("Cat meow error", e);
   }

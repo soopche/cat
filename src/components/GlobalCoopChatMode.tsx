@@ -7,6 +7,7 @@ import {
   Users,
   UserPlus,
   LogIn,
+  LogOut,
   MessageCircle
 } from 'lucide-react';
 import { CatLevel } from '../types';
@@ -41,6 +42,7 @@ interface GlobalCoopChatModeProps {
   onClearGlobalChatMessages: () => void;
   onCreateRoom: () => string;
   onJoinRoom: (code: string) => void;
+  onExitGlobalChat?: () => void;
 }
 
 const QUICK_GLOBAL_CHAT_SUGGESTIONS = [
@@ -70,16 +72,19 @@ export const GlobalCoopChatMode: React.FC<GlobalCoopChatModeProps> = ({
   onClearGlobalChatMessages,
   onCreateRoom,
   onJoinRoom,
+  onExitGlobalChat,
 }) => {
   const [inputValue, setInputValue] = useState<string>('');
   const [catAction, setCatAction] = useState<any>('idle');
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatFeedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const onlineLobbyCount = Math.max(1, globalOnlinePlayers.length);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (globalChatMessages.length > 0 && chatFeedRef.current) {
+      chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
+    }
   }, [globalChatMessages.length]);
 
   const handleSendMessage = useCallback(
@@ -229,6 +234,19 @@ export const GlobalCoopChatMode: React.FC<GlobalCoopChatModeProps> = ({
               <Trash2 className="w-4 h-4" />
               <span className="text-xs font-bold hidden sm:inline">Очистить</span>
             </button>
+
+            {onExitGlobalChat && (
+              <button
+                type="button"
+                data-testid="global-chat-exit-btn"
+                onClick={onExitGlobalChat}
+                className="px-3 py-2 text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl transition border border-rose-200 flex items-center gap-1.5 text-xs font-black shadow-2xs cursor-pointer"
+                title="Выйти из общего чата и кооператива"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Выйти</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -271,7 +289,10 @@ export const GlobalCoopChatMode: React.FC<GlobalCoopChatModeProps> = ({
       </div>
 
       {/* Chat Messages Feed (Same clean format as CatChatMode!) */}
-      <div className="w-full bg-white rounded-3xl p-4 sm:p-6 shadow-md border-2 border-slate-200 min-h-[380px] max-h-[520px] overflow-y-auto flex flex-col gap-3.5 select-text">
+      <div
+        ref={chatFeedRef}
+        className="w-full bg-white rounded-3xl p-4 sm:p-6 shadow-md border-2 border-slate-200 min-h-[300px] max-h-[420px] overflow-y-auto flex flex-col gap-3.5 select-text"
+      >
         {globalChatMessages.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-400 gap-2">
             <MessageCircle className="w-10 h-10 text-emerald-400" />
@@ -364,8 +385,6 @@ export const GlobalCoopChatMode: React.FC<GlobalCoopChatModeProps> = ({
             );
           })
         )}
-
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Quick Friend-Finding Suggestions below chat (same style as CatChatMode) */}

@@ -60,6 +60,12 @@ import {
   preloadCatPurrAudio,
   resolveCompletionCatAudio
 } from '../utils/soundAndEffects';
+import {
+  evaluateFreeDictation,
+  calculateDictationXpReward,
+  buildGuidedDictationPraise,
+  DictationEvaluationResult
+} from '../utils/dictationEvaluator';
 
 interface ClassicPetModeProps {
   stats: PetStats;
@@ -80,7 +86,7 @@ interface ClassicPetModeProps {
   rewardSeconds: number;
   sessionWordCount: number;
   onIncrementSessionWordCount: () => void;
-  onWordCompleted?: (wordsCount?: number, charLength?: number, meta?: { category?: string; activityType?: string; completedWord?: string }) => void;
+  onWordCompleted?: (wordsCount?: number, charLength?: number, meta?: { category?: string; activityType?: string; completedWord?: string; isPerfect?: boolean }) => void;
   questAnnounceMessage?: string | null;
   onClearQuestAnnounce?: () => void;
   onUnlockAchievement?: (id: string) => void;
@@ -130,8 +136,18 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const [isQuizMode, setIsQuizMode] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
 
-  // New activities: Riddle, Math, Sport
-  const [activityType, setActivityType] = useState<'standard' | 'riddle' | 'math' | 'sport'>('standard');
+  // Activities: Standard, Riddle, Math, Sport, Dictation Guided (blind stars), Dictation Free (free writing + error check)
+  const [activityType, setActivityType] = useState<'standard' | 'riddle' | 'math' | 'sport' | 'dictation_guided' | 'dictation_free'>('standard');
+  const [dictationFormat, setDictationFormat] = useState<'off' | 'guided' | 'free'>('off');
+  const dictationFormatRef = useRef<'off' | 'guided' | 'free'>('off');
+  const [dictationRevealedCount, setDictationRevealedCount] = useState<number>(0);
+  const consecutiveMissesRef = useRef<number>(0);
+  const dictationHintsUsedRef = useRef<number>(0);
+  const [freeDictationText, setFreeDictationText] = useState<string>('');
+  const freeDictationTextRef = useRef<string>('');
+  freeDictationTextRef.current = freeDictationText;
+  const [freeDictationResult, setFreeDictationResult] = useState<DictationEvaluationResult | null>(null);
+  const freeDictationRewardedRef = useRef<boolean>(false);
   const [isDoubleXp, setIsDoubleXp] = useState<boolean>(false);
   const [activeRiddle, setActiveRiddle] = useState<RiddleItem | null>(null);
   const [riddleHintCount, setRiddleHintCount] = useState<number>(1);
@@ -149,6 +165,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
   const wordStartTimeRef = useRef<number>(Date.now());
   const wordHadErrorRef = useRef<boolean>(false);
+  const currentWordRef = useRef<string>('');
+  currentWordRef.current = currentWord;
   const typedCharsRef = useRef<string>('');
   typedCharsRef.current = typedChars;
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -156,15 +174,27 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const customInputRef = useRef<HTMLInputElement | null>(null);
   const petReactionTimerRef = useRef<number | null>(null);
   const catMeowTimerRef = useRef<number | null>(null);
+  const dictationSpeechTimerRef = useRef<number | null>(null);
+  const perfectDictationStreakRef = useRef<number>(0);
+  const freeFeedbackCounterRef = useRef<number>(Math.floor(Math.random() * 11));
+  const guidedPraiseCounterRef = useRef<number>(Math.floor(Math.random() * 8));
   const lastMotivationIdxRef = useRef<number>(-1);
   const [petReactionKey, setPetReactionKey] = useState<number>(0);
   const [petReactionText, setPetReactionText] = useState<string>('Мур-мяу! 💛');
 
+  const clearDictationSpeechTimer = useCallback(() => {
+    if (dictationSpeechTimerRef.current !== null) {
+      window.clearTimeout(dictationSpeechTimerRef.current);
+      dictationSpeechTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     if (!soundEnabled) {
       stopCatPurr();
+      clearDictationSpeechTimer();
     }
-  }, [soundEnabled]);
+  }, [soundEnabled, clearDictationSpeechTimer]);
 
   useEffect(() => {
     const primeAudio = () => {
@@ -181,6 +211,9 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       }
       if (catMeowTimerRef.current !== null) {
         window.clearTimeout(catMeowTimerRef.current);
+      }
+      if (dictationSpeechTimerRef.current !== null) {
+        window.clearTimeout(dictationSpeechTimerRef.current);
       }
     };
   }, []);
@@ -218,13 +251,19 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   }, [showCustomInput]);
 
   // Pick word logic - filters word difficulty strictly by cat appearance (displayLevel)
-  const pickWord = useCallback((category: string, customWord: string | null = null) => {
+  const pickWord = useCallback((
+    category: string,
+    customWord: string | null = null,
+    overrideDictationFormat?: 'off' | 'guided' | 'free'
+  ) => {
+    const effectiveDictation = overrideDictationFormat ?? dictationFormatRef.current;
     let nextWord = '';
     if (customWord) {
       nextWord = customWord.toUpperCase().trim().replace(/\s+/g, ' ');
       setCurrentCategory('CUSTOM');
     } else {
-      const allWords = WORD_DATABASE[category] || WORD_DATABASE['COMMANDS'];
+      const safeCategory = WORD_DATABASE[category] ? category : 'COMMANDS';
+      const allWords = WORD_DATABASE[safeCategory] || WORD_DATABASE['COMMANDS'];
       const getWordCount = (s: string) => s.trim().split(/\s+/).length;
       
       let filtered: string[] = [];
@@ -312,15 +351,37 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         }
       }
 
-      nextWord = filtered[Math.floor(Math.random() * filtered.length)] || allWords[0];
-      setCurrentCategory(category);
+      const nonRepeating =
+        filtered.length > 1 && currentWordRef.current
+          ? filtered.filter(w => w !== currentWordRef.current)
+          : filtered;
+      const pool = nonRepeating.length > 0 ? nonRepeating : filtered;
+      nextWord = pool[Math.floor(Math.random() * pool.length)] || allWords[0];
+      setCurrentCategory(WORD_DATABASE[category] ? category : 'COMMANDS');
     }
 
-    setActivityType('standard');
+    clearDictationSpeechTimer();
+
+    const nextActivity: 'standard' | 'dictation_guided' | 'dictation_free' =
+      effectiveDictation === 'guided'
+        ? 'dictation_guided'
+        : effectiveDictation === 'free'
+        ? 'dictation_free'
+        : 'standard';
+
+    setActivityType(nextActivity);
     setIsDoubleXp(false);
     setActiveRiddle(null);
     setRiddleHintCount(1);
     setActiveSportExercise(null);
+    setDictationRevealedCount(0);
+    consecutiveMissesRef.current = 0;
+    dictationHintsUsedRef.current = 0;
+    freeDictationTextRef.current = '';
+    setFreeDictationText('');
+    setFreeDictationResult(null);
+    freeDictationRewardedRef.current = false;
+    currentWordRef.current = nextWord;
     setCurrentWord(nextWord);
     typedCharsRef.current = '';
     setTypedChars('');
@@ -329,7 +390,9 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     wordStartTimeRef.current = Date.now();
     wordHadErrorRef.current = false;
     const effectiveCat = customWord ? 'CUSTOM' : category;
-    if (effectiveCat === 'HAPPINESS') {
+    if (nextActivity !== 'standard') {
+      setCatAction('smart');
+    } else if (effectiveCat === 'HAPPINESS') {
       setCatAction('playing');
     } else if (effectiveCat === 'COMMUNICATION') {
       setCatAction('talk');
@@ -338,8 +401,31 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
     setIsQuizMode(false);
     setWaitingForConfirmation(false);
-    setMessage("Печатай слово!");
-  }, [displayLevel]);
+
+    if (nextActivity === 'dictation_guided') {
+      setMessage("Диктант на слух! Послушай фразу и напечатай по буквам 🎧");
+      if (catMeowTimerRef.current !== null) {
+        window.clearTimeout(catMeowTimerRef.current);
+        catMeowTimerRef.current = null;
+      }
+      stopCatPurr();
+      if (soundEnabled && nextWord) {
+        playCustomOrSpeech(nextWord);
+      }
+    } else if (nextActivity === 'dictation_free') {
+      setMessage("Свободный диктант! Послушай, напиши как слышишь и нажми Enter 📝");
+      if (catMeowTimerRef.current !== null) {
+        window.clearTimeout(catMeowTimerRef.current);
+        catMeowTimerRef.current = null;
+      }
+      stopCatPurr();
+      if (soundEnabled && nextWord) {
+        playCustomOrSpeech(nextWord);
+      }
+    } else {
+      setMessage("Печатай слово!");
+    }
+  }, [displayLevel, soundEnabled, clearDictationSpeechTimer]);
 
   // Смена облика/роста котика (включая ручной выбор в гардеробе): мгновенно адаптируем слово под выбранный возраст!
   const prevDisplayLevelRef = useRef(displayLevel);
@@ -359,7 +445,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const selectRandomMode = useCallback(() => {
     setIsRandomMode(true);
     setRandomWordCounter(0);
-    setActivityType('standard');
     setActiveRiddle(null);
     setActiveSportExercise(null);
     setIsDoubleXp(false);
@@ -372,7 +457,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   const selectSingleCategory = useCallback((cat: string) => {
     setIsRandomMode(false);
     setRandomWordCounter(0);
-    setActivityType('standard');
     setActiveRiddle(null);
     setActiveSportExercise(null);
     setIsDoubleXp(false);
@@ -380,6 +464,32 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setWaitingForConfirmation(false);
     pickWord(cat);
   }, [pickWord]);
+
+  const startDictationMode = useCallback((format: 'guided' | 'free') => {
+    clearDictationSpeechTimer();
+    dictationFormatRef.current = format;
+    setDictationFormat(format);
+    if (isRandomMode) {
+      const nextIndex = (currentCategoryIndex + 1) % CATEGORY_ORDER.length;
+      setCurrentCategoryIndex(nextIndex);
+      pickWord(CATEGORY_ORDER[nextIndex], null, format);
+    } else {
+      const validCat = WORD_DATABASE[currentCategory]
+        ? currentCategory
+        : CATEGORY_ORDER[currentCategoryIndex] || 'COMMANDS';
+      pickWord(validCat, null, format);
+    }
+  }, [isRandomMode, currentCategory, currentCategoryIndex, pickWord, clearDictationSpeechTimer]);
+
+  const exitDictationMode = useCallback(() => {
+    clearDictationSpeechTimer();
+    dictationFormatRef.current = 'off';
+    setDictationFormat('off');
+    const validCat = WORD_DATABASE[currentCategory]
+      ? currentCategory
+      : CATEGORY_ORDER[currentCategoryIndex] || 'COMMANDS';
+    pickWord(validCat, null, 'off');
+  }, [currentCategory, currentCategoryIndex, pickWord, clearDictationSpeechTimer]);
 
   // Initial load
   useEffect(() => {
@@ -470,16 +580,26 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   };
 
   // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity
+  // Disabled in dictation modes so hidden words are never spoiled automatically
   useEffect(() => {
     setHintKey(null);
-    if (!currentWord || waitingForConfirmation || showCustomInput || isMailboxOpen) return;
+    if (
+      !currentWord ||
+      waitingForConfirmation ||
+      showCustomInput ||
+      isMailboxOpen ||
+      activityType === 'dictation_guided' ||
+      activityType === 'dictation_free'
+    ) {
+      return;
+    }
     const nextChar = currentWord[typedChars.length];
     if (!nextChar) return;
     const hintTimer = setTimeout(() => {
       setHintKey(nextChar);
     }, 3000);
     return () => clearTimeout(hintTimer);
-  }, [typedChars, currentWord, waitingForConfirmation, showCustomInput, isMailboxOpen, hintTimerResetTick]);
+  }, [typedChars, currentWord, waitingForConfirmation, showCustomInput, isMailboxOpen, hintTimerResetTick, activityType]);
 
   // Track seen riddle indices in localStorage so riddles don't repeat until all 90 have been shown
   const seenRiddleIndicesRef = useRef<number[] | null>(null);
@@ -506,12 +626,17 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       // ignore
     }
 
+    clearDictationSpeechTimer();
+    dictationFormatRef.current = 'off';
+    setDictationFormat('off');
+    setFreeDictationResult(null);
     setActivityType('riddle');
     setActiveRiddle(riddle);
     setRiddleHintCount(1);
     setActiveSportExercise(null);
     setIsQuizMode(false);
     setIsDoubleXp(true);
+    currentWordRef.current = riddle.answer;
     setCurrentWord(riddle.answer);
     const msg = `Загадка: ${riddle.question} (${riddle.hint})`;
     setMessage(msg);
@@ -531,17 +656,22 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (soundEnabled) {
       speakRussianText(`Загадка! ${riddle.question}`);
     }
-  }, [soundEnabled]);
+  }, [soundEnabled, clearDictationSpeechTimer]);
 
   // Activity 2: Math (Математика - каждое 8-е слово или по кнопке)
   const triggerMath = useCallback(() => {
     const isYoung = isYoungCat(displayLevel);
     const problem = generateMathProblem(displayLevel);
+    clearDictationSpeechTimer();
+    dictationFormatRef.current = 'off';
+    setDictationFormat('off');
+    setFreeDictationResult(null);
     setActivityType('math');
     setActiveRiddle(null);
     setActiveSportExercise(null);
     setIsQuizMode(true);
     setIsDoubleXp(true);
+    currentWordRef.current = problem.answer;
     setCurrentWord(problem.answer);
     
     // Вопрос без подсказки ответа (ребёнок решает и пишет ответ сам)
@@ -549,6 +679,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     const msg = `Математика: сколько будет ${problem.q}?`;
     setMessage(msg);
     setCurrentCategory('QUIZ');
+    typedCharsRef.current = '';
     setTypedChars('');
     setHintKey(null);
     wordStartTimeRef.current = Date.now();
@@ -562,7 +693,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (soundEnabled) {
       speakRussianText(`Математика! Сколько будет ${spokenEquation}?`);
     }
-  }, [displayLevel, soundEnabled]);
+  }, [displayLevel, soundEnabled, clearDictationSpeechTimer]);
 
   // Activity 3: Sport (Спорт - каждое 10-е слово или по кнопке)
   // 5 упражнений: отжимания, приседания, подтягивания, прыжки на месте, кувырки
@@ -587,15 +718,21 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     // Кот-путешественник и старше: пишем полностью: ПРИСЕДАНИЯ 10
     const sportTarget = isYoung ? String(count) : `${exercise.name.toUpperCase()} ${count}`;
 
+    clearDictationSpeechTimer();
+    dictationFormatRef.current = 'off';
+    setDictationFormat('off');
+    setFreeDictationResult(null);
     setActivityType('sport');
     setActiveRiddle(null);
     setActiveSportExercise({ name: exercise.name, count, text: phrase, exercise });
     setIsQuizMode(false);
     setIsDoubleXp(true);
+    currentWordRef.current = sportTarget;
     setCurrentWord(sportTarget);
     // Никакого лишнего текста "(напиши: прыжки 9)" — только сама фраза задания!
     setMessage(phrase);
     setCurrentCategory('SPORT');
+    typedCharsRef.current = '';
     setTypedChars('');
     setHintKey(null);
     wordStartTimeRef.current = Date.now();
@@ -609,11 +746,24 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (soundEnabled) {
       speakRussianText(phrase);
     }
-  }, [displayLevel, soundEnabled]);
+  }, [displayLevel, soundEnabled, clearDictationSpeechTimer]);
 
   const handleNextWord = useCallback(() => {
     if (!onWordCompleted) {
       onIncrementWordsCount();
+    }
+
+    // In Dictation mode, stay in dictation and pull words from the full cat database
+    if (dictationFormatRef.current !== 'off') {
+      if (isRandomMode) {
+        const nextIndex = (currentCategoryIndex + 1) % CATEGORY_ORDER.length;
+        setCurrentCategoryIndex(nextIndex);
+        pickWord(CATEGORY_ORDER[nextIndex]);
+      } else {
+        const safeCat = WORD_DATABASE[currentCategory] ? currentCategory : 'COMMANDS';
+        pickWord(safeCat);
+      }
+      return;
     }
 
     // Automated periodic sports, math, and riddles are STRICTLY limited to Random mode (Случайный режим)
@@ -672,7 +822,30 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
     let gainedXp = isDoubleXp ? baseBonus * 2 : baseBonus;
 
-    if (activityType === 'sport') {
+    const completedWordsCount = countWordsInPhrase(currentWord);
+    const isPerfectCompletion =
+      activityType === 'dictation_guided'
+        ? !wordHadErrorRef.current && dictationHintsUsedRef.current === 0
+        : !wordHadErrorRef.current && !hintKey;
+
+    let guidedPraiseText = '';
+    if (activityType === 'dictation_guided') {
+      gainedXp = calculateDictationXpReward({
+        mode: 'dictation_guided',
+        wordLength: currentWord.length,
+        accuracyPercent: 100,
+        hintsUsed: dictationHintsUsedRef.current,
+        hadErrors: wordHadErrorRef.current,
+      });
+      const nextGuidedVariant = guidedPraiseCounterRef.current;
+      guidedPraiseCounterRef.current += 1;
+      guidedPraiseText = buildGuidedDictationPraise({
+        hintsUsed: dictationHintsUsedRef.current,
+        hadErrors: wordHadErrorRef.current,
+        variantIndex: nextGuidedVariant,
+      });
+      setMessage(guidedPraiseText);
+    } else if (activityType === 'sport') {
       gainedXp = Math.max(gainedXp, 50);
       setMessage(`ОТЛИЧНАЯ РАЗМИНКА! +${gainedXp} XP 🏆 (2x ОПЫТ!)`);
       if (onUnlockAchievement) onUnlockAchievement('sport_hero');
@@ -691,61 +864,98 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
 
     if (soundEnabled) {
       playSuccessFanfare();
+      clearDictationSpeechTimer();
       if (catMeowTimerRef.current !== null) {
         window.clearTimeout(catMeowTimerRef.current);
         catMeowTimerRef.current = null;
       }
 
-      const willNarratorPraise = (wordsTypedCount + 1) % 12 === 0 && activityType === 'standard';
-      if (willNarratorPraise) {
-        stopCatPurr();
-        let idx = Math.floor(Math.random() * MOTIVATIONS.length);
-        if (MOTIVATIONS.length > 1 && idx === lastMotivationIdxRef.current) {
-          idx = (idx + 1) % MOTIVATIONS.length;
+      if (activityType === 'dictation_guided') {
+        // In guided dictation, do not auto-read every praise (user can click speaker icon to hear it).
+        // Only occasionally praise aloud when 100% perfect (0 hints, 0 errors); otherwise occasionally purr softly.
+        let spokePerfectPraise = false;
+        if (isPerfectCompletion) {
+          perfectDictationStreakRef.current += 1;
+          if (perfectDictationStreakRef.current % 4 === 0 && guidedPraiseText) {
+            spokePerfectPraise = true;
+            stopCatPurr();
+            dictationSpeechTimerRef.current = window.setTimeout(() => {
+              speakRussianText(guidedPraiseText);
+            }, 160);
+          }
         }
-        lastMotivationIdxRef.current = idx;
-        const randMotiv = MOTIVATIONS[idx];
-        setMessage(randMotiv);
-        playCustomOrSpeech(randMotiv);
-      } else {
-        const catAudio = resolveCompletionCatAudio({
-          category: currentCategory,
-          activityType,
-          willNarratorPraise: false,
-        });
 
-        if (catAudio.type === 'meow_and_purr') {
-          catMeowTimerRef.current = window.setTimeout(() => {
-            playCatMeow(catAudio.meowVariant, displayLevel);
-            playCatPurr({
-              durationMs: catAudio.purrDurationMs,
-              peakVolume: catAudio.purrVolume,
-              mood: catAudio.purrMood,
-              stage: displayLevel,
-            });
-          }, 220);
-        } else if (catAudio.type === 'purr_only') {
-          catMeowTimerRef.current = window.setTimeout(() => {
-            playCatPurr({
-              durationMs: catAudio.purrDurationMs,
-              peakVolume: catAudio.purrVolume,
-              mood: catAudio.purrMood,
-              stage: displayLevel,
-            });
-          }, 220);
-        } else {
+        if (!spokePerfectPraise) {
+          const catAudio = resolveCompletionCatAudio({
+            category: currentCategory,
+            activityType: 'dictation_guided',
+            willNarratorPraise: false,
+          });
+          if (catAudio.type === 'purr_only') {
+            catMeowTimerRef.current = window.setTimeout(() => {
+              playCatPurr({
+                durationMs: catAudio.purrDurationMs,
+                peakVolume: catAudio.purrVolume,
+                mood: catAudio.purrMood,
+                stage: displayLevel,
+              });
+            }, 220);
+          } else {
+            stopCatPurr();
+          }
+        }
+      } else {
+        const willNarratorPraise = (wordsTypedCount + 1) % 12 === 0 && activityType === 'standard';
+        if (willNarratorPraise) {
           stopCatPurr();
+          let idx = Math.floor(Math.random() * MOTIVATIONS.length);
+          if (MOTIVATIONS.length > 1 && idx === lastMotivationIdxRef.current) {
+            idx = (idx + 1) % MOTIVATIONS.length;
+          }
+          lastMotivationIdxRef.current = idx;
+          const randMotiv = MOTIVATIONS[idx];
+          setMessage(randMotiv);
+          playCustomOrSpeech(randMotiv);
+        } else {
+          const catAudio = resolveCompletionCatAudio({
+            category: currentCategory,
+            activityType,
+            willNarratorPraise: false,
+          });
+
+          if (catAudio.type === 'meow_and_purr') {
+            catMeowTimerRef.current = window.setTimeout(() => {
+              playCatMeow(catAudio.meowVariant, displayLevel);
+              playCatPurr({
+                durationMs: catAudio.purrDurationMs,
+                peakVolume: catAudio.purrVolume,
+                mood: catAudio.purrMood,
+                stage: displayLevel,
+              });
+            }, 220);
+          } else if (catAudio.type === 'purr_only') {
+            catMeowTimerRef.current = window.setTimeout(() => {
+              playCatPurr({
+                durationMs: catAudio.purrDurationMs,
+                peakVolume: catAudio.purrVolume,
+                mood: catAudio.purrMood,
+                stage: displayLevel,
+              });
+            }, 220);
+          } else {
+            stopCatPurr();
+          }
         }
       }
     }
 
     // Notify word completion for reward timer and achievements (counts 2+ words when phrase has spaces)
-    const completedWordsCount = countWordsInPhrase(currentWord);
     if (onWordCompleted) {
       onWordCompleted(completedWordsCount, currentWord.length, {
         category: currentCategory,
         activityType,
-        completedWord: currentWord
+        completedWord: currentWord,
+        isPerfect: isPerfectCompletion,
       });
     } else if (isRewardMode) {
       const rewardBonus = (currentWord.length >= 6 ? 15 : 12) * completedWordsCount;
@@ -756,7 +966,13 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
 
     onAddXp(gainedXp);
-    updateCatMoodAndState(currentCategory, currentWord, duration, !wordHadErrorRef.current && !hintKey);
+    updateCatMoodAndState(
+      currentCategory,
+      currentWord,
+      duration,
+      isPerfectCompletion,
+      activityType === 'dictation_guided'
+    );
     setWaitingForConfirmation(true);
   }, [
     currentWord, 
@@ -772,14 +988,16 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     currentCategory,
     isDoubleXp,
     activityType,
-    onUnlockAchievement
+    onUnlockAchievement,
+    clearDictationSpeechTimer
   ]);
 
   const updateCatMoodAndState = (
     category: string,
     word: string,
     durationSec: number = 5,
-    isErrorFree: boolean = true
+    isErrorFree: boolean = true,
+    isDictationBonus: boolean = false
   ) => {
     let action: CatAction = isErrorFree ? 'love' : 'dance';
     // Exactly 8 words to raise indicator from 0% to maximum 100% (100 / 8 = 12.5%)
@@ -851,13 +1069,192 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       }));
     }
 
+    // Dictation always develops the cat's Intelligence as well!
+    if (isDictationBonus) {
+      onUpdateStats(s => ({
+        ...s,
+        intelligence: Math.min(100, Number((s.intelligence + STAT_PER_WORD * 0.85).toFixed(1))),
+      }));
+    }
+
     if (word === 'ТЫГЫДЫК') action = 'run';
     if (word === 'МЯУ') action = 'talk';
 
     setCatAction(action);
   };
 
+  const handleRevealNextDictationLetter = useCallback(() => {
+    if (activityType !== 'dictation_guided' || waitingForConfirmation || !currentWord) return;
+    const activeTypedLen = typedCharsRef.current.length;
+    const baseRevealed = Math.max(dictationRevealedCount, activeTypedLen);
+    if (baseRevealed >= currentWord.length) return;
+    let nextReveal = baseRevealed + 1;
+    // Skip revealing just a space by itself if the next char is space and there's a letter after it
+    if (currentWord[baseRevealed] === ' ' && nextReveal < currentWord.length) {
+      nextReveal += 1;
+    }
+    dictationHintsUsedRef.current += 1;
+    setDictationRevealedCount(Math.min(currentWord.length, nextReveal));
+    const letterToType = currentWord[activeTypedLen];
+    if (letterToType) {
+      setHintKey(letterToType);
+    }
+  }, [activityType, waitingForConfirmation, currentWord, dictationRevealedCount]);
+
+  const submitFreeDictation = useCallback(() => {
+    if (activityType !== 'dictation_free' || !currentWord) return;
+    const typed = freeDictationTextRef.current.trim();
+    if (!typed) {
+      setMessage("Сначала напиши слово или фразу, которую услышал! 🎧");
+      if (soundEnabled) {
+        playCustomOrSpeech(currentWord);
+      }
+      return;
+    }
+
+    const nextFreeVariant = freeFeedbackCounterRef.current;
+    freeFeedbackCounterRef.current += 1;
+    const result = evaluateFreeDictation(currentWord, typed, nextFreeVariant);
+    setFreeDictationResult(result);
+    setMessage(result.spokenFeedback);
+
+    clearDictationSpeechTimer();
+    if (catMeowTimerRef.current !== null) {
+      window.clearTimeout(catMeowTimerRef.current);
+      catMeowTimerRef.current = null;
+    }
+
+    if (result.isPassed) {
+      const gainedXp = calculateDictationXpReward({
+        mode: 'dictation_free',
+        wordLength: currentWord.length,
+        accuracyPercent: result.accuracyPercent,
+        hintsUsed: 0,
+        hadErrors: !result.isPerfect,
+      });
+
+      if (!freeDictationRewardedRef.current) {
+        freeDictationRewardedRef.current = true;
+        const duration = (Date.now() - wordStartTimeRef.current) / 1000;
+        const completedWordsCount = countWordsInPhrase(currentWord);
+
+        if (onWordCompleted) {
+          onWordCompleted(completedWordsCount, currentWord.length, {
+            category: currentCategory,
+            activityType: 'dictation_free',
+            completedWord: currentWord,
+            isPerfect: result.isPerfect,
+          });
+        } else if (isRewardMode) {
+          const rewardBonus = (currentWord.length >= 6 ? 15 : 12) * completedWordsCount;
+          onAddRewardSeconds(rewardBonus);
+          for (let i = 0; i < completedWordsCount; i++) {
+            onIncrementSessionWordCount();
+          }
+        }
+
+        onAddXp(gainedXp);
+        updateCatMoodAndState(currentCategory, currentWord, duration, result.isPerfect, true);
+      }
+    } else {
+      setCatAction('smart');
+    }
+
+    if (soundEnabled) {
+      if (!result.isPerfect) {
+        // Any mistake: narrator immediately explains what to fix (1-word praise if >= 60%, no XP, no %)
+        if (result.isPassed) {
+          playSuccessFanfare();
+        } else {
+          playErrorTone();
+        }
+        stopCatPurr();
+        dictationSpeechTimerRef.current = window.setTimeout(() => {
+          speakRussianText(result.spokenFeedback);
+        }, 160);
+      } else {
+        // 100% perfect: play chime, occasionally praise aloud (every 4th perfect), otherwise occasionally purr softly
+        playSuccessFanfare();
+        perfectDictationStreakRef.current += 1;
+        if (perfectDictationStreakRef.current % 4 === 0) {
+          stopCatPurr();
+          dictationSpeechTimerRef.current = window.setTimeout(() => {
+            speakRussianText(result.spokenFeedback);
+          }, 160);
+        } else {
+          const catAudio = resolveCompletionCatAudio({
+            category: currentCategory,
+            activityType: 'dictation_free',
+            willNarratorPraise: false,
+          });
+          if (catAudio.type === 'purr_only') {
+            catMeowTimerRef.current = window.setTimeout(() => {
+              playCatPurr({
+                durationMs: catAudio.purrDurationMs,
+                peakVolume: catAudio.purrVolume,
+                mood: catAudio.purrMood,
+                stage: displayLevel,
+              });
+            }, 220);
+          } else {
+            stopCatPurr();
+          }
+        }
+      }
+    }
+  }, [
+    activityType,
+    currentWord,
+    soundEnabled,
+    onWordCompleted,
+    currentCategory,
+    isRewardMode,
+    onAddRewardSeconds,
+    onIncrementSessionWordCount,
+    onAddXp,
+    displayLevel,
+    clearDictationSpeechTimer,
+  ]);
+
+  const retryFreeDictation = useCallback(() => {
+    clearDictationSpeechTimer();
+    freeDictationTextRef.current = '';
+    setFreeDictationText('');
+    setFreeDictationResult(null);
+    setMessage("Послушай ещё раз и попробуй написать снова! 🎧");
+    if (soundEnabled && currentWord) {
+      playCustomOrSpeech(currentWord);
+    }
+  }, [soundEnabled, currentWord, clearDictationSpeechTimer]);
+
+  const handleFreeDictationChar = useCallback((char: string) => {
+    if (freeDictationResult || !currentWord) return;
+    const prev = freeDictationTextRef.current;
+    const maxLen = Math.max(40, currentWord.length + 14);
+    if (prev.length >= maxLen) return;
+    if (char === ' ') {
+      if (prev.length === 0 || prev.endsWith(' ')) return;
+    }
+    const next = prev + (char === ' ' ? ' ' : char.toUpperCase());
+    freeDictationTextRef.current = next;
+    setFreeDictationText(next);
+    if (soundEnabled) playCorrectBeep();
+  }, [freeDictationResult, currentWord, soundEnabled]);
+
+  const handleFreeDictationBackspace = useCallback(() => {
+    if (freeDictationResult) return;
+    const prev = freeDictationTextRef.current;
+    if (!prev) return;
+    const next = prev.slice(0, -1);
+    freeDictationTextRef.current = next;
+    setFreeDictationText(next);
+  }, [freeDictationResult]);
+
   const handleCharInput = useCallback((char: string) => {
+    if (activityType === 'dictation_free') {
+      handleFreeDictationChar(char);
+      return;
+    }
     if (waitingForConfirmation || !currentWord) return;
     const activeTyped = typedCharsRef.current;
     if (activeTyped.length >= currentWord.length) return;
@@ -873,6 +1270,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     ) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
+      consecutiveMissesRef.current = 0;
       const newTyped = activeTyped + nextChar;
       typedCharsRef.current = newTyped;
       setTypedChars(newTyped);
@@ -883,8 +1281,23 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     } else {
       wordHadErrorRef.current = true;
       if (soundEnabled) playErrorTone();
+
+      if (activityType === 'dictation_guided') {
+        consecutiveMissesRef.current += 1;
+        if (consecutiveMissesRef.current >= 2) {
+          const neededReveal = activeTyped.length + 1;
+          setDictationRevealedCount((prev) => Math.max(prev, Math.min(currentWord.length, neededReveal)));
+          setHintKey(nextChar);
+          dictationHintsUsedRef.current += 1;
+          setMessage(
+            nextChar === ' '
+              ? "Подсказка! Здесь нужен ПРОБЕЛ между словами!"
+              : `Подсказка! Следующая буква — «${nextChar}» 💡`
+          );
+        }
+      }
     }
-  }, [waitingForConfirmation, currentWord, soundEnabled, completeWord]);
+  }, [activityType, handleFreeDictationChar, waitingForConfirmation, currentWord, soundEnabled, completeWord]);
 
   // Audio recording
   const handleRecordToggle = useCallback(async () => {
@@ -963,7 +1376,13 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         }
         if (e.key === '2' || e.code === 'Digit2') {
           e.preventDefault();
-          if (message) playCustomOrSpeech(message);
+          if (message) {
+            if (activityType === 'dictation_guided' || activityType === 'dictation_free') {
+              speakRussianText(message);
+            } else {
+              playCustomOrSpeech(message);
+            }
+          }
           return;
         }
         if ((e.key === '3' || e.code === 'Digit3') && !isStudyRoomActive) {
@@ -973,8 +1392,16 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         }
         if (e.key === '4' || e.code === 'Digit4') {
           e.preventDefault();
+          if (activityType === 'dictation_free') {
+            retryFreeDictation();
+            return;
+          }
           typedCharsRef.current = '';
           setTypedChars('');
+          setDictationRevealedCount(0);
+          consecutiveMissesRef.current = 0;
+          dictationHintsUsedRef.current = 0;
+          wordHadErrorRef.current = false;
           setHintKey(null);
           setHintTimerResetTick(t => t + 1);
           setWaitingForConfirmation(false);
@@ -984,7 +1411,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           e.preventDefault();
           setIsRandomMode(false);
           setRandomWordCounter(0);
-          setActivityType('standard');
           setActiveRiddle(null);
           setActiveSportExercise(null);
           setIsDoubleXp(false);
@@ -994,13 +1420,56 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
         }
       }
 
+      if (activityType === 'dictation_free') {
+        if (freeDictationResult) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            handleNextWord();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            retryFreeDictation();
+          }
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitFreeDictation();
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          handleFreeDictationBackspace();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          freeDictationTextRef.current = '';
+          setFreeDictationText('');
+          return;
+        }
+        if (e.key === ' ') {
+          e.preventDefault();
+          handleFreeDictationChar(' ');
+          return;
+        }
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          handleFreeDictationChar(e.key);
+        }
+        return;
+      }
+
       if (waitingForConfirmation && e.key === 'Enter') {
+        e.preventDefault();
         handleNextWord();
         return;
       }
       if (e.key === 'Escape') {
         typedCharsRef.current = '';
         setTypedChars('');
+        setDictationRevealedCount(0);
+        consecutiveMissesRef.current = 0;
+        dictationHintsUsedRef.current = 0;
+        wordHadErrorRef.current = false;
         setHintKey(null);
         setHintTimerResetTick(t => t + 1);
         setWaitingForConfirmation(false);
@@ -1027,7 +1496,13 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     typedChars, 
     message, 
     handleRecordToggle,
-    isStudyRoomActive
+    isStudyRoomActive,
+    activityType,
+    freeDictationResult,
+    submitFreeDictation,
+    retryFreeDictation,
+    handleFreeDictationChar,
+    handleFreeDictationBackspace
   ]);
 
   const getStatColor = (val: number) => {
@@ -1036,7 +1511,17 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     return 'bg-rose-500';
   };
 
-  const expectedChar = !waitingForConfirmation && currentWord ? currentWord[typedChars.length] : undefined;
+  const isDictationActive = activityType === 'dictation_guided' || activityType === 'dictation_free';
+  const isGuidedNextCharRevealed =
+    activityType === 'dictation_guided' && dictationRevealedCount > typedChars.length;
+  const expectedChar =
+    waitingForConfirmation || !currentWord || activityType === 'dictation_free'
+      ? undefined
+      : activityType === 'dictation_guided'
+      ? isGuidedNextCharRevealed
+        ? currentWord[typedChars.length]
+        : undefined
+      : currentWord[typedChars.length];
 
   return (
     <div translate="no" className="notranslate w-full max-w-6xl flex flex-col lg:flex-row gap-3 relative">
@@ -1229,7 +1714,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               stage={displayLevel}
               currentWord={currentWord}
               category={currentCategory}
-              hideWordEmoji={activityType === 'riddle' && typedChars.length === 0 && !waitingForConfirmation}
+              hideWordEmoji={
+                (activityType === 'riddle' && typedChars.length === 0 && !waitingForConfirmation) ||
+                (isDictationActive && !waitingForConfirmation && !freeDictationResult)
+              }
               emojiOverride={activityType === 'riddle' ? activeRiddle?.emoji : undefined}
               onClick={handlePetCatClick}
               petReactionKey={petReactionKey}
@@ -1272,59 +1760,147 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-xs font-extrabold uppercase text-orange-500 flex items-center gap-1">
-                      {activityType === 'sport' ? '🏃 Спорт!' : activityType === 'riddle' ? '🧩 Загадка!' : activityType === 'math' || isQuizMode ? '🧮 Математика!' : 'Мяу!'}
+                      {activityType === 'sport'
+                        ? '🏃 Спорт!'
+                        : activityType === 'riddle'
+                        ? '🧩 Загадка!'
+                        : activityType === 'math' || isQuizMode
+                        ? '🧮 Математика!'
+                        : activityType === 'dictation_guided'
+                        ? '🎧 Диктант!'
+                        : activityType === 'dictation_free'
+                        ? '📝 Свободный диктант!'
+                        : 'Мяу!'}
                     </span>
                     {isDoubleXp && (
                       <span className="text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-0.5 rounded-full animate-bounce">
                         2x ОПЫТ!
                       </span>
                     )}
+                    {isDictationActive && (
+                      <span className="text-[10px] bg-sky-100 text-sky-900 border border-sky-300 font-black px-2 py-0.5 rounded-full">
+                        +ОПЫТ!
+                      </span>
+                    )}
                   </div>
                   {soundEnabled && (
                     <button
                       type="button"
-                      onClick={() => playCustomOrSpeech(message)}
+                      data-testid="classic-bubble-speak-btn"
+                      aria-label={
+                        isDictationActive && !waitingForConfirmation && !freeDictationResult
+                          ? 'Послушать фразу диктанта'
+                          : 'Озвучить сообщение котика'
+                      }
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        if (isDictationActive && !waitingForConfirmation && !freeDictationResult) {
+                          playCustomOrSpeech(currentWord);
+                        } else if (isDictationActive) {
+                          speakRussianText(message);
+                        } else {
+                          playCustomOrSpeech(message);
+                        }
+                      }}
                       className="p-1 text-slate-400 hover:text-orange-600 rounded-lg transition ml-auto"
-                      title="Озвучить котика (Alt + 2)"
+                      title={
+                        isDictationActive && !waitingForConfirmation && !freeDictationResult
+                          ? 'Послушать фразу диктанта (Alt + 1)'
+                          : 'Озвучить котика (Alt + 2)'
+                      }
                     >
                       <Volume2 className="w-4 h-4" />
                     </button>
                   )}
                 </div>
-                <p className="text-slate-700 text-sm font-medium leading-snug">
+                <p data-testid="classic-cat-message" className="text-slate-700 text-sm font-medium leading-snug">
                   {message}
                 </p>
               </div>
             </div>
 
-            {/* 3 Quick Action Buttons (clean icon-only with tooltips: спорт, математика, загадки) */}
-            <div className="flex flex-col gap-2 self-end mb-1">
-              <button
-                type="button"
-                onClick={triggerSport}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white flex items-center justify-center text-lg shadow-sm border border-emerald-300 transition-all transform hover:scale-110 active:scale-95"
-                title="спорт"
-              >
-                <span>🏃</span>
-              </button>
+            {/* Quick Action Buttons: Col 1 = Sport, Math, Riddles; Col 2 (to the right of Sport & Math) = Guided Blind Dictation & Free Writing Dictation */}
+            <div className="flex items-start gap-2 self-end mb-1">
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    triggerSport();
+                  }}
+                  aria-label="Спорт"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white flex items-center justify-center text-lg shadow-sm border border-emerald-300 transition-all transform hover:scale-110 active:scale-95 cursor-pointer"
+                  title="спорт"
+                >
+                  <span>🏃</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={triggerMath}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white flex items-center justify-center text-lg shadow-sm border border-purple-300 transition-all transform hover:scale-110 active:scale-95"
-                title="математика"
-              >
-                <span>🧮</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    triggerMath();
+                  }}
+                  aria-label="Математика"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white flex items-center justify-center text-lg shadow-sm border border-purple-300 transition-all transform hover:scale-110 active:scale-95 cursor-pointer"
+                  title="математика"
+                >
+                  <span>🧮</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={triggerRiddle}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-400 hover:from-amber-500 hover:to-orange-500 text-white flex items-center justify-center text-lg shadow-sm border border-amber-300 transition-all transform hover:scale-110 active:scale-95"
-                title="загадки"
-              >
-                <span>🧩</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    triggerRiddle();
+                  }}
+                  aria-label="Загадки"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-400 hover:from-amber-500 hover:to-orange-500 text-white flex items-center justify-center text-lg shadow-sm border border-amber-300 transition-all transform hover:scale-110 active:scale-95 cursor-pointer"
+                  title="загадки"
+                >
+                  <span>🧩</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  data-testid="classic-dictation-guided-btn"
+                  aria-label="Диктант на слух: скрытые буквы"
+                  aria-pressed={dictationFormat === 'guided'}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    startDictationMode('guided');
+                  }}
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white flex items-center justify-center text-lg shadow-sm border transition-all transform hover:scale-110 active:scale-95 cursor-pointer ${
+                    dictationFormat === 'guided'
+                      ? 'border-amber-300 ring-4 ring-sky-300/80 scale-105'
+                      : 'border-sky-300'
+                  }`}
+                  title="Диктант на слух: скрытые буквы (звёздочки и подсказки)"
+                >
+                  <span>🎧</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="classic-dictation-free-btn"
+                  aria-label="Свободный диктант на слух с проверкой ошибок"
+                  aria-pressed={dictationFormat === 'free'}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    startDictationMode('free');
+                  }}
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white flex items-center justify-center text-lg shadow-sm border transition-all transform hover:scale-110 active:scale-95 cursor-pointer ${
+                    dictationFormat === 'free'
+                      ? 'border-amber-300 ring-4 ring-pink-300/80 scale-105'
+                      : 'border-pink-300'
+                  }`}
+                  title="Свободный диктант на слух: пишешь как слышишь, проверка ошибок по Enter"
+                >
+                  <span>📝</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1360,95 +1936,396 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-3 sm:gap-5 flex-wrap justify-center">
-            
-            {/* Audio Voice recording (Alt+3) */}
-            <button
-              type="button"
-              onClick={handleRecordToggle}
-              className={`p-2.5 rounded-full transition border ${
-                isRecording
-                  ? 'bg-rose-100 text-rose-600 border-rose-300 animate-pulse'
-                  : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
-              }`}
-              title={isRecording ? 'Остановить запись (Alt + 3)' : 'Записать свой голос (Alt + 3)'}
-            >
-              {isRecording ? <Square className="w-5 h-5 fill-current" /> : <Mic className="w-5 h-5" />}
-            </button>
-
-            {/* Restart Word from beginning (Alt+4) */}
-            <button
-              type="button"
-              data-testid="classic-restart-word-btn"
-              onClick={() => {
-                typedCharsRef.current = '';
-                setTypedChars('');
-                setHintKey(null);
-                setHintTimerResetTick(t => t + 1);
-                setWaitingForConfirmation(false);
-              }}
-              className="p-2.5 rounded-full bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 hover:text-slate-800 transition"
-              title="Написать слово сначала (Alt + 4)"
-            >
-              <RotateCcw className="w-5 h-5" />
-            </button>
-
-            {/* Word Display */}
-            <div
-              data-testid="classic-word-display"
-              translate="no"
-              className="notranslate text-4xl sm:text-6xl font-mono font-black tracking-widest text-center select-none"
-            >
-              {waitingForConfirmation ? (
-                <span translate="no" className="notranslate text-emerald-500 animate-fade-in-up tracking-wider">
-                  {formatSyllables(currentWord)}
+          {/* Dictation Header Bar (Mode Badge, Open 1 Letter button for Guided Dictation, Listen button, and Exit pill) */}
+          {isDictationActive && (
+            <div className="mb-3 flex items-center justify-center gap-2 flex-wrap">
+              <div
+                className={`px-3 py-1 rounded-full text-xs font-black flex items-center gap-1.5 shadow-xs border ${
+                  activityType === 'dictation_guided'
+                    ? 'bg-sky-50 border-sky-300 text-sky-900'
+                    : 'bg-pink-50 border-pink-300 text-pink-900'
+                }`}
+              >
+                <span>{activityType === 'dictation_guided' ? '🎧' : '📝'}</span>
+                <span>
+                  {activityType === 'dictation_guided'
+                    ? 'Диктант на слух (звёздочки) — +ОПЫТ!'
+                    : 'Свободный диктант (проверка ошибок) — +ОПЫТ!'}
                 </span>
-              ) : (
-                currentWord.split('').map((char, index) => {
-                  const revealedRiddleCount = Math.max(riddleHintCount, typedChars.length);
-                  const isHiddenRiddleLetter =
-                    activityType === 'riddle' && index >= revealedRiddleCount && char !== ' ';
-                  let colorClass = "text-slate-300 border-b-4 border-transparent";
-                  if (index < typedChars.length) colorClass = "text-emerald-500 border-b-4 border-transparent";
-                  else if (index === typedChars.length) colorClass = "text-slate-900 border-b-4 border-orange-400";
-                  const displayedChar = char === ' ' ? '\u00A0' : isHiddenRiddleLetter ? '•' : char;
-                  return (
-                    <span
-                      key={index}
-                      data-testid={`classic-word-char-${index}`}
-                      translate="no"
-                      className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-100`}
-                    >
-                      {displayedChar}
-                    </span>
-                  );
-                })
-              )}
-            </div>
+              </div>
 
-            {/* Listen / Next Button */}
-            {waitingForConfirmation ? (
+              {activityType === 'dictation_guided' &&
+                !waitingForConfirmation &&
+                Math.max(dictationRevealedCount, typedChars.length) < currentWord.length && (
+                  <button
+                    type="button"
+                    data-testid="classic-dictation-hint-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      handleRevealNextDictationLetter();
+                    }}
+                    className="px-3 py-1 rounded-full bg-amber-300 hover:bg-amber-400 text-amber-950 border border-amber-400 text-xs font-black transition transform active:scale-95 cursor-pointer shadow-xs"
+                    title="Открыть следующую букву фразы"
+                  >
+                    💡 Открыть букву
+                  </button>
+                )}
+
               <button
                 type="button"
-                onClick={handleNextWord}
-                className="bg-emerald-500 hover:bg-emerald-600 text-white font-black p-3.5 rounded-2xl shadow-lg transition transform hover:scale-110 active:scale-95 animate-bounce"
-                title="Следующее слово (Enter)"
+                data-testid="classic-dictation-exit-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  exitDictationMode();
+                }}
+                className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 text-xs font-bold transition cursor-pointer"
+                title="Вернуться в обычный режим с видимыми буквами"
               >
-                <ArrowRight className="w-7 h-7" />
+                ✕ Обычный режим
               </button>
-            ) : (
-              soundEnabled && (
+            </div>
+          )}
+
+          {activityType === 'dictation_free' ? (
+            /* Free-Writing Dictation Arena: child writes freely and presses Enter to check */
+            <div className="w-full flex flex-col items-center gap-3">
+              {!freeDictationResult ? (
+                <>
+                  <div className="w-full flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      data-testid="classic-free-dictation-listen-btn"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        playCustomOrSpeech(currentWord);
+                      }}
+                      className="px-4 py-2.5 rounded-2xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-black text-xs sm:text-sm flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                      title="Послушать слово или фразу ещё раз (Alt + 1)"
+                    >
+                      <Volume2 className="w-5 h-5" />
+                      <span>Послушать</span>
+                    </button>
+
+                    <div
+                      data-testid="classic-free-dictation-display"
+                      translate="no"
+                      className="notranslate min-w-[220px] sm:min-w-[320px] max-w-full px-5 py-3 rounded-2xl bg-slate-50 border-2 border-pink-300 text-3xl sm:text-5xl font-mono font-black tracking-widest text-center text-slate-900 min-h-[68px] flex items-center justify-center break-all shadow-inner"
+                    >
+                      {freeDictationText ? (
+                        <span>
+                          {freeDictationText}
+                          <span className="inline-block w-1 h-8 sm:h-10 bg-pink-500 ml-1 align-middle animate-pulse" />
+                        </span>
+                      ) : (
+                        <span className="text-base sm:text-lg font-sans font-bold text-slate-400 tracking-normal">
+                          Пиши с клавиатуры то, что услышал...
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="classic-free-dictation-backspace-btn"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        handleFreeDictationBackspace();
+                      }}
+                      disabled={!freeDictationText}
+                      aria-label="Стереть последнюю букву"
+                      className="px-3 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 border border-slate-200 font-black text-sm transition cursor-pointer"
+                      title="Стереть последнюю букву (Backspace)"
+                    >
+                      ⌫
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="classic-free-dictation-submit-btn"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        submitFreeDictation();
+                      }}
+                      disabled={!freeDictationText.trim()}
+                      className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 disabled:opacity-40 text-white font-black text-sm shadow-md transition transform hover:scale-105 active:scale-95 cursor-pointer"
+                      title="Проверить диктант (Enter)"
+                    >
+                      ✓ Проверить (Enter)
+                    </button>
+                  </div>
+                </>
+              ) : (
+                /* Reading-mode style color-coded evaluation panel */
+                <div
+                  data-testid="classic-dictation-evaluation"
+                  className={`w-full max-w-2xl rounded-2xl p-4 sm:p-5 border-2 flex flex-col gap-3 shadow-sm ${
+                    freeDictationResult.isPerfect
+                      ? 'bg-emerald-50/70 border-emerald-300'
+                      : freeDictationResult.isPassed
+                      ? 'bg-amber-50/70 border-amber-300'
+                      : 'bg-rose-50/70 border-rose-300'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
+                      <span
+                        data-testid="classic-dictation-accuracy-badge"
+                        className={`px-3 py-1 rounded-full text-sm font-black shadow-2xs shrink-0 ${
+                          freeDictationResult.accuracyPercent >= 90
+                            ? 'bg-emerald-500 text-white'
+                            : freeDictationResult.accuracyPercent >= 60
+                            ? 'bg-amber-400 text-amber-950'
+                            : 'bg-rose-500 text-white'
+                        }`}
+                      >
+                        Точность: {freeDictationResult.accuracyPercent}%
+                      </span>
+                      <span className="text-sm font-black text-slate-800">
+                        {freeDictationResult.summary}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => playCustomOrSpeech(currentWord)}
+                      className="p-2 rounded-xl bg-white/90 hover:bg-white text-sky-600 border border-slate-200 transition cursor-pointer shrink-0"
+                      title="Послушать правильное слово (Alt + 1)"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Typed vs Expected color-coded letter tiles (same visual language as Reading mode) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="bg-white/95 rounded-xl p-3 border border-slate-200">
+                      <div className="text-[11px] font-black uppercase text-slate-500 mb-1.5">
+                        Ты написал:
+                      </div>
+                      <div
+                        translate="no"
+                        className="notranslate flex items-center flex-wrap gap-1 font-mono text-xl sm:text-2xl font-black"
+                      >
+                        {freeDictationResult.typedChars.map((item, idx) => (
+                          <span
+                            key={idx}
+                            className={`inline-flex items-center justify-center min-w-[26px] h-9 px-1.5 rounded-lg border ${
+                              item.char === ' '
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 min-w-[16px]'
+                                : item.status === 'correct'
+                                ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                                : item.status === 'extra'
+                                ? 'bg-rose-100 border-rose-300 text-rose-700 line-through'
+                                : 'bg-amber-100 border-amber-300 text-amber-900'
+                            }`}
+                          >
+                            {item.char === ' ' ? '␣' : item.char}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-white/95 rounded-xl p-3 border border-slate-200">
+                      <div className="text-[11px] font-black uppercase text-slate-500 mb-1.5">
+                        Правильно:
+                      </div>
+                      <div
+                        translate="no"
+                        className="notranslate flex items-center flex-wrap gap-1 font-mono text-xl sm:text-2xl font-black"
+                      >
+                        {freeDictationResult.expectedChars.map((item, idx) => (
+                          <span
+                            key={idx}
+                            className={`inline-flex items-center justify-center min-w-[26px] h-9 px-1.5 rounded-lg border ${
+                              item.char === ' '
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 min-w-[16px]'
+                                : item.status === 'correct'
+                                ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                                : item.status === 'missing'
+                                ? 'bg-rose-100 border-rose-300 text-rose-700 ring-1 ring-rose-300'
+                                : 'bg-amber-100 border-amber-300 text-amber-900'
+                            }`}
+                          >
+                            {item.char === ' ' ? '␣' : item.char}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Color Legend */}
+                  <div className="flex items-center gap-3 flex-wrap text-[11px] font-bold text-slate-600">
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded bg-emerald-200 border border-emerald-400 inline-block" /> верно
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded bg-amber-200 border border-amber-400 inline-block" /> заменить букву
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded bg-rose-200 border border-rose-400 inline-block" /> пропущена / лишняя
+                    </span>
+                  </div>
+
+                  {/* Detailed Russian Correction Tips */}
+                  {freeDictationResult.tips.length > 0 && (
+                    <div className="bg-white/95 rounded-xl p-3 border border-slate-200 flex flex-col gap-1">
+                      {freeDictationResult.tips.map((tip, idx) => (
+                        <p key={idx} className="text-xs sm:text-sm font-bold text-slate-700 leading-snug">
+                          • {tip}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Action Buttons */}
+                  <div className="flex items-center justify-end gap-2 flex-wrap pt-1">
+                    {!freeDictationResult.isPerfect && (
+                      <button
+                        type="button"
+                        data-testid="classic-free-dictation-retry-btn"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          retryFreeDictation();
+                        }}
+                        className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs sm:text-sm font-black transition cursor-pointer"
+                      >
+                        🔄 Попробовать ещё
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="classic-free-dictation-next-btn"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        handleNextWord();
+                      }}
+                      className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-black shadow-md transition transform hover:scale-105 active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Дальше (Enter)</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 sm:gap-5 flex-wrap justify-center">
+              
+              {/* Audio Voice recording (Alt+3) */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleRecordToggle();
+                }}
+                className={`p-2.5 rounded-full transition border ${
+                  isRecording
+                    ? 'bg-rose-100 text-rose-600 border-rose-300 animate-pulse'
+                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                }`}
+                title={isRecording ? 'Остановить запись (Alt + 3)' : 'Записать свой голос (Alt + 3)'}
+              >
+                {isRecording ? <Square className="w-5 h-5 fill-current" /> : <Mic className="w-5 h-5" />}
+              </button>
+
+              {/* Restart Word from beginning (Alt+4) */}
+              <button
+                type="button"
+                data-testid="classic-restart-word-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  typedCharsRef.current = '';
+                  setTypedChars('');
+                  setDictationRevealedCount(0);
+                  consecutiveMissesRef.current = 0;
+                  dictationHintsUsedRef.current = 0;
+                  wordHadErrorRef.current = false;
+                  setHintKey(null);
+                  setHintTimerResetTick(t => t + 1);
+                  setWaitingForConfirmation(false);
+                }}
+                className="p-2.5 rounded-full bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 hover:text-slate-800 transition"
+                title="Написать слово сначала (Alt + 4)"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+
+              {/* Word Display */}
+              <div
+                data-testid="classic-word-display"
+                data-word-length={currentWord.length}
+                translate="no"
+                className="notranslate text-4xl sm:text-6xl font-mono font-black tracking-widest text-center select-none"
+              >
+                {waitingForConfirmation ? (
+                  <span translate="no" className="notranslate text-emerald-500 animate-fade-in-up tracking-wider">
+                    {formatSyllables(currentWord)}
+                  </span>
+                ) : (
+                  currentWord.split('').map((char, index) => {
+                    const revealedRiddleCount = Math.max(riddleHintCount, typedChars.length);
+                    const isHiddenRiddleLetter =
+                      activityType === 'riddle' && index >= revealedRiddleCount && char !== ' ';
+                    const revealedDictationCount = Math.max(dictationRevealedCount, typedChars.length);
+                    const isHiddenDictationLetter =
+                      activityType === 'dictation_guided' && index >= revealedDictationCount && char !== ' ';
+                    let colorClass = "text-slate-300 border-b-4 border-transparent";
+                    if (index < typedChars.length) colorClass = "text-emerald-500 border-b-4 border-transparent";
+                    else if (index === typedChars.length) colorClass = "text-slate-900 border-b-4 border-orange-400";
+                    const displayedChar =
+                      char === ' '
+                        ? '\u00A0'
+                        : isHiddenDictationLetter
+                        ? '*'
+                        : isHiddenRiddleLetter
+                        ? '•'
+                        : char;
+                    return (
+                      <span
+                        key={index}
+                        data-testid={`classic-word-char-${index}`}
+                        translate="no"
+                        className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-100`}
+                      >
+                        {displayedChar}
+                      </span>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Listen / Next Button */}
+              {waitingForConfirmation ? (
                 <button
                   type="button"
-                  onClick={() => playCustomOrSpeech(currentWord)}
-                  className="p-3 text-blue-500 hover:bg-blue-50 rounded-2xl transition"
-                  title="Озвучить слово (Alt + 1)"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    handleNextWord();
+                  }}
+                  className="bg-emerald-500 hover:bg-emerald-600 text-white font-black p-3.5 rounded-2xl shadow-lg transition transform hover:scale-110 active:scale-95 animate-bounce"
+                  title="Следующее слово (Enter)"
                 >
-                  <Volume2 className="w-6 h-6" />
+                  <ArrowRight className="w-7 h-7" />
                 </button>
-              )
-            )}
-          </div>
+              ) : (
+                soundEnabled && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      playCustomOrSpeech(currentWord);
+                    }}
+                    className={`p-3 rounded-2xl transition ${
+                      activityType === 'dictation_guided'
+                        ? 'bg-sky-50 text-sky-600 hover:bg-sky-100 border border-sky-200'
+                        : 'text-blue-500 hover:bg-blue-50'
+                    }`}
+                    title="Озвучить слово (Alt + 1)"
+                  >
+                    <Volume2 className="w-6 h-6" />
+                  </button>
+                )
+              )}
+            </div>
+          )}
 
           {/* Quick theme buttons below input: Random mode button strictly placed next to Food */}
           <div className="flex items-center gap-1.5 flex-wrap justify-center mt-4">
@@ -1525,7 +2402,6 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               onClick={() => {
                 setIsRandomMode(false);
                 setRandomWordCounter(0);
-                setActivityType('standard');
                 setActiveRiddle(null);
                 setActiveSportExercise(null);
                 setIsDoubleXp(false);
@@ -1614,7 +2490,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           onToggleMobileMode={onToggleMobileMode}
           kbScale={kbScale}
           onSetKbScale={onSetKbScale}
-          disabled={waitingForConfirmation}
+          disabled={waitingForConfirmation || (activityType === 'dictation_free' && Boolean(freeDictationResult))}
         />
       </div>
     </div>

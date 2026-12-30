@@ -261,44 +261,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <Cat className="w-4 h-4 text-orange-500 shrink-0" />
               <span>Питомец-Котик</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => handleNavAction(onOpenQuests)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-purple-50 hover:text-purple-800 transition cursor-pointer relative"
-            >
-              <span className="flex items-center gap-2.5">
-                <Target className="w-4 h-4 text-purple-600 shrink-0" />
-                <span>Квесты</span>
-              </span>
-              {unclaimedQuestsCount > 0 && (
-                <span className="flex items-center gap-1 bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded-full text-[10px] font-black">
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                  </span>
-                  <span>+{unclaimedQuestsCount}</span>
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleNavAction(onOpenLeaderboard)}
-              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-800 transition cursor-pointer"
-            >
-              <Trophy className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span>Рекорды</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleNavAction(onOpenGrowthWardrobe)}
-              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-purple-50 hover:text-purple-800 transition cursor-pointer"
-            >
-              <Shirt className="w-4 h-4 text-purple-600 shrink-0" />
-              <span>Рост и облик</span>
-            </button>
           </div>
 
           {/* SECTION 2: ⌨️ Печать */}
@@ -486,43 +448,90 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               </button>
             )}
           </div>
+
+          {/* Records below Together section */}
+          <div className="flex flex-col gap-1 pt-1 border-t border-slate-100">
+            <button
+              type="button"
+              data-testid="sidebar-leaderboard-btn"
+              onClick={() => handleNavAction(onOpenLeaderboard)}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-800 transition cursor-pointer"
+            >
+              <Trophy className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>Рекорды</span>
+            </button>
+          </div>
         </div>
 
-        {/* Bottom Compact Cat Profile & Account Card */}
+        {/* Bottom Compact Cat Profile, Appearance Switcher, Quests & Account Card */}
         <div className="pt-2.5 mt-2 border-t border-slate-200/80 flex flex-col gap-2">
-          {/* Cat Stage & XP */}
-          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 flex items-center gap-2.5">
-            <div
+          {/* Unified Cat Stage, XP, Appearance Hint & Quests Panel */}
+          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 flex flex-col gap-1.5">
+            <button
+              type="button"
+              data-testid="sidebar-xp-wardrobe-btn"
               onClick={() => handleNavAction(onOpenGrowthWardrobe)}
-              title="Открыть Рост и облик"
-              className={`w-10 h-10 rounded-xl bg-gradient-to-tr ${stageMeta.gradient} flex items-center justify-center text-xl text-white shadow-2xs shrink-0 cursor-pointer select-none`}
+              title="Нажми, чтобы сменить внешний вид и рост котика"
+              className="group w-full flex items-center gap-2.5 text-left rounded-lg p-1 -m-1 hover:bg-purple-50/80 transition cursor-pointer"
             >
-              {stageMeta.emoji}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-1">
-                <span className="font-black text-xs text-slate-800 truncate">
-                  {stageMeta.title}
+              <div
+                className={`w-10 h-10 rounded-xl bg-gradient-to-tr ${stageMeta.gradient} flex items-center justify-center text-xl text-white shadow-2xs shrink-0 select-none group-hover:scale-105 transition-transform`}
+              >
+                {stageMeta.emoji}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-black text-xs text-slate-800 truncate">
+                    {stageMeta.title}
+                  </span>
+                  {streakDays > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded-md shrink-0">
+                      <Flame className="w-3 h-3 text-orange-500" />
+                      {streakDays}д
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-extrabold text-purple-700 mt-0.5">
+                  <span className="flex items-center gap-0.5">
+                    <Sparkles className="w-3 h-3 text-amber-500" />
+                    {xp} / {level === 'cosmic' ? 'МАКС' : `${nextThreshold} XP`}
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-purple-200/70 rounded-full overflow-hidden mt-1">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-purple-600 rounded-full transition-all duration-500"
+                    style={{ width: `${xpInfo.progressPercent}%` }}
+                  />
+                </div>
+                <div className="mt-1 flex items-center gap-1 text-[10px] font-bold text-purple-600 group-hover:text-purple-800">
+                  <Shirt className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Сменить облик</span>
+                </div>
+              </div>
+            </button>
+
+            <div className="pt-1.5 border-t border-slate-200/80">
+              <button
+                type="button"
+                data-testid="sidebar-xp-quests-btn"
+                onClick={() => handleNavAction(onOpenQuests)}
+                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white hover:bg-purple-50 text-xs font-bold text-slate-700 hover:text-purple-800 border border-slate-200/80 hover:border-purple-200 transition cursor-pointer"
+                title="Открыть ежедневные квесты и награды за опыт"
+              >
+                <span className="flex items-center gap-2">
+                  <Target className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                  <span>Квесты</span>
                 </span>
-                {streakDays > 0 && (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded-md shrink-0">
-                    <Flame className="w-3 h-3 text-orange-500" />
-                    {streakDays}д
+                {unclaimedQuestsCount > 0 && (
+                  <span className="flex items-center gap-1 bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded-full text-[10px] font-black">
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                    <span>+{unclaimedQuestsCount}</span>
                   </span>
                 )}
-              </div>
-              <div className="flex items-center justify-between text-[10px] font-extrabold text-purple-700 mt-0.5">
-                <span className="flex items-center gap-0.5">
-                  <Sparkles className="w-3 h-3 text-amber-500" />
-                  {xp} / {level === 'cosmic' ? 'МАКС' : `${nextThreshold} XP`}
-                </span>
-              </div>
-              <div className="w-full h-1.5 bg-purple-200/70 rounded-full overflow-hidden mt-1">
-                <div
-                  className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-purple-600 rounded-full transition-all duration-500"
-                  style={{ width: `${xpInfo.progressPercent}%` }}
-                />
-              </div>
+              </button>
             </div>
           </div>
 

@@ -91,6 +91,9 @@ export interface QuestProgressCounters {
   dailyReadingWords?: number;
   totalReadingWords?: number;
   totalReadingTexts?: number;
+  dailyDictationWords?: number;
+  totalDictationWords?: number;
+  totalPerfectDictations?: number;
 }
 
 export interface TypingResult {

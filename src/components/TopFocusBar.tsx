@@ -396,8 +396,8 @@ export const TopFocusBar: React.FC<TopFocusBarProps> = ({
           )}
         </button>
 
-        {/* Compact Quests Button (always handy when sidebar is collapsed or on mobile) */}
-        {(isSidebarCollapsed || unclaimedQuestsCount > 0) && (
+        {/* Compact Quests Button (handy when sidebar is collapsed) */}
+        {isSidebarCollapsed && (
           <button
             type="button"
             data-testid="top-quests-btn"

@@ -100,6 +100,9 @@ export function createInitialQuestCounters(todayStr: string): QuestProgressCount
     dailyReadingWords: 0,
     totalReadingWords: 0,
     totalReadingTexts: 0,
+    dailyDictationWords: 0,
+    totalDictationWords: 0,
+    totalPerfectDictations: 0,
   };
 }
 
@@ -295,14 +298,27 @@ export const DAILY_QUEST_POOL: QuestTemplate[] = [
     targetProgress: 10,
     getProgress: ({ counters }) => Math.min(10, Number(counters.dailyReadingWords || 0)),
   },
+  {
+    id: 'daily_dictation_5',
+    title: 'Острый слух',
+    description: 'Напиши на слух 5 слов или фраз в режиме диктовки',
+    icon: '🎧',
+    xpReward: 80,
+    category: 'daily',
+    targetProgress: 5,
+    getProgress: ({ counters }) => Math.min(5, Number(counters.dailyDictationWords || 0)),
+  },
 ];
 
-// Deterministic selection of 7 daily quests for a given YYYY-MM-DD date string
-// Always keeps the 4 core typing daily quests + "Читатель дня" + 2 rotating daily quests!
+// Deterministic selection of 8 daily quests for a given YYYY-MM-DD date string
+// Always keeps the 4 core typing daily quests + "Читатель дня" + "Острый слух" + 2 rotating daily quests!
 export function getDailyQuestsForDate(dateStr: string): QuestTemplate[] {
   const coreFour = DAILY_QUEST_POOL.slice(0, 4); // Разминка лапок, Заботливый хозяин, Буквенный следопыт, Снайпер клавиатуры
   const readingDaily = DAILY_QUEST_POOL.find(q => q.id === 'daily_reading_10')!;
-  const rotatingPool = DAILY_QUEST_POOL.slice(4).filter(q => q.id !== 'daily_reading_10');
+  const dictationDaily = DAILY_QUEST_POOL.find(q => q.id === 'daily_dictation_5')!;
+  const rotatingPool = DAILY_QUEST_POOL.slice(4).filter(
+    q => q.id !== 'daily_reading_10' && q.id !== 'daily_dictation_5'
+  );
   let hash = 0;
   for (let i = 0; i < dateStr.length; i++) {
     hash = (hash * 31 + dateStr.charCodeAt(i)) >>> 0;
@@ -312,7 +328,7 @@ export function getDailyQuestsForDate(dateStr: string): QuestTemplate[] {
     ? (idx1 + 1) % rotatingPool.length
     : (hash + 2) % rotatingPool.length;
 
-  return [...coreFour, readingDaily, rotatingPool[idx1], rotatingPool[idx2]];
+  return [...coreFour, readingDaily, dictationDaily, rotatingPool[idx1], rotatingPool[idx2]];
 }
 
 // Long-term challenging quests (включая изучение 10 букв алфавита и всего алфавита)
@@ -687,6 +703,36 @@ export const LONG_TERM_QUEST_TEMPLATES: QuestTemplate[] = [
     category: 'longterm',
     targetProgress: 3,
     getProgress: ({ counters }) => Math.min(3, Number(counters.totalReadingTexts || 0)),
+  },
+  {
+    id: 'lt_dictation_15',
+    title: 'Мастер слуха',
+    description: 'Напиши на слух 15 слов или фраз в режиме диктовки',
+    icon: '🎧',
+    xpReward: 200,
+    category: 'longterm',
+    targetProgress: 15,
+    getProgress: ({ counters }) => Math.min(15, Number(counters.totalDictationWords || 0)),
+  },
+  {
+    id: 'lt_dictation_50',
+    title: 'Профессор диктантов',
+    description: 'Напиши на слух 50 слов или фраз в режиме диктовки',
+    icon: '📝',
+    xpReward: 400,
+    category: 'longterm',
+    targetProgress: 50,
+    getProgress: ({ counters }) => Math.min(50, Number(counters.totalDictationWords || 0)),
+  },
+  {
+    id: 'lt_dictation_perfect_10',
+    title: 'Безупречный диктант',
+    description: 'Выполни 10 диктантов на 100% без единой ошибки',
+    icon: '🌟',
+    xpReward: 320,
+    category: 'longterm',
+    targetProgress: 10,
+    getProgress: ({ counters }) => Math.min(10, Number(counters.totalPerfectDictations || 0)),
   },
 ];
 

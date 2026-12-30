@@ -279,18 +279,33 @@ export type CatCompletionAudioAction =
  */
 export const resolveCompletionCatAudio = (params: {
   category: string;
-  activityType: 'standard' | 'sport' | 'math' | 'riddle';
+  activityType: 'standard' | 'sport' | 'math' | 'riddle' | 'dictation_guided' | 'dictation_free';
   willNarratorPraise: boolean;
   randomValue?: number;
 }): CatCompletionAudioAction => {
   if (
     params.willNarratorPraise ||
-    params.activityType !== 'standard' ||
+    params.activityType === 'sport' ||
+    params.activityType === 'math' ||
+    params.activityType === 'riddle' ||
     params.category === 'RIDDLE' ||
     params.category === 'MATH' ||
     params.category === 'QUIZ' ||
     params.category === 'SPORT'
   ) {
+    return { type: 'none' };
+  }
+
+  if (params.activityType === 'dictation_guided' || params.activityType === 'dictation_free') {
+    const roll = params.randomValue ?? Math.random();
+    if (roll < 0.3) {
+      return {
+        type: 'purr_only',
+        purrMood: 'cozy',
+        purrDurationMs: 1700,
+        purrVolume: 0.52,
+      };
+    }
     return { type: 'none' };
   }
 

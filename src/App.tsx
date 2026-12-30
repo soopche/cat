@@ -919,7 +919,7 @@ export default function App() {
   const handleWordCompletedInAnyMode = useCallback((
     wordsCount: number = 1,
     charLength?: number,
-    meta?: { category?: string; activityType?: string; completedWord?: string }
+    meta?: { category?: string; activityType?: string; completedWord?: string; isPerfect?: boolean }
   ) => {
     typedInCurrentSessionRef.current = true;
     const todayStr = getTodayLocalDateString();
@@ -945,6 +945,8 @@ export default function App() {
       const isSport = act === 'sport' || cat === 'SPORT';
       const isBrainOrSport = isRiddle || isMath || isSport;
       const isReading = cat === 'READING' || act === 'reading' || act === 'reading_word';
+      const isDictation = act === 'dictation_guided' || act === 'dictation_free';
+      const isPerfectDictation = isDictation && Boolean(meta?.isPerfect);
 
       const nextDailyWords = (sameDay ? prev.dailyWords : 0) + wordsCount;
       const prevOffset = sameDay ? Number(prev.rewardWordsOffset || 0) : 0;
@@ -977,6 +979,7 @@ export default function App() {
         dailySprintLetters: sameDay ? prev.dailySprintLetters : 0,
         dailyChatMessages: sameDay ? prev.dailyChatMessages : 0,
         dailyReadingWords: (sameDay ? Number(prev.dailyReadingWords || 0) : 0) + (isReading ? wordsCount : 0),
+        dailyDictationWords: (sameDay ? Number(prev.dailyDictationWords || 0) : 0) + (isDictation ? 1 : 0),
         totalWords: prev.totalWords + wordsCount,
         totalRiddles: prev.totalRiddles + (isRiddle ? 1 : 0),
         totalMath: prev.totalMath + (isMath ? 1 : 0),
@@ -987,6 +990,8 @@ export default function App() {
         totalPlays: prev.totalPlays + (isPlay ? 1 : 0),
         totalReadingWords: Number(prev.totalReadingWords || 0) + (isReading ? wordsCount : 0),
         totalReadingTexts: Number(prev.totalReadingTexts || 0),
+        totalDictationWords: Number(prev.totalDictationWords || 0) + (isDictation ? 1 : 0),
+        totalPerfectDictations: Number(prev.totalPerfectDictations || 0) + (isPerfectDictation ? 1 : 0),
         rewardGoalWords: goalTarget,
         rewardGoalCelebrated: justReachedDailyGoal ? 1 : prevCelebrated,
         rewardWordsOffset: prevOffset,
@@ -1635,16 +1640,37 @@ export default function App() {
     [playerName, user, isCoopHost, roomRole, selfPlayerId]
   );
 
+  const handleExitGlobalChat = useCallback(() => {
+    handleLeaveCoopRoom();
+    setIsCoopOpen(false);
+    setIsCoopPanelCollapsed(false);
+    setHasGlobalChatBadge(false);
+    setCurrentMode('classic_pet');
+  }, [handleLeaveCoopRoom]);
+
   const handleSelectMode = useCallback(
     (nextMode: AppMode, readingSubMode?: 'words' | 'karaoke') => {
+      if (nextMode === 'global_chat') {
+        if (currentModeRef.current === 'global_chat') {
+          handleExitGlobalChat();
+          return;
+        }
+        if (isStudyOpen && !(Boolean(coopRoomCode) && (roomRoleRef.current === 'teacher' || roomRoleRef.current === 'student'))) {
+          setIsStudyOpen(false);
+        }
+        if (!isCoopOpen) {
+          setIsCoopOpen(true);
+          setIsCoopPanelCollapsed(true);
+        }
+        setHasGlobalChatBadge(false);
+        setCurrentMode('global_chat');
+        return;
+      }
+
       setCurrentMode(nextMode);
       const effectiveSubMode = readingSubMode || requestedReadingSubMode;
       if (readingSubMode) {
         setRequestedReadingSubMode(readingSubMode);
-      }
-      if (nextMode === 'global_chat') {
-        setHasGlobalChatBadge(false);
-        return;
       }
       if (roomManagerRef.current && (nextMode !== 'classic_pet' || roomRoleRef.current !== 'player')) {
         roomManagerRef.current.updateSelfState({
@@ -1664,7 +1690,7 @@ export default function App() {
         }
       }
     },
-    [handlePublishCoopConfig, requestedReadingSubMode]
+    [handleExitGlobalChat, handlePublishCoopConfig, requestedReadingSubMode, isCoopOpen, isStudyOpen, coopRoomCode]
   );
 
   // Persist sidebar collapsed state in localStorage
@@ -2221,7 +2247,7 @@ export default function App() {
             isCoopOpen={isCoopOpen}
             coopRoomCode={coopRoomCode}
             coopPlayersCount={Math.max(1, coopPlayers.length)}
-            showGlobalChatTab={isCoopOpen && !isStudyRoomActive}
+            showGlobalChatTab={!isStudyRoomActive}
             hasGlobalChatBadge={hasGlobalChatBadge}
             onToggleCoop={() => {
               if (isStudyOpen && !isStudyRoomActive) {
@@ -2591,6 +2617,7 @@ export default function App() {
                 onClearGlobalChatMessages={() => setGlobalChatMessages([])}
                 onCreateRoom={handleCreateCoopRoom}
                 onJoinRoom={handleJoinCoopRoom}
+                onExitGlobalChat={handleExitGlobalChat}
               />
             )}
 

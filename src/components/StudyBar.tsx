@@ -25,11 +25,15 @@ import {
 import {
   CoopPlayerState,
   CoopActiveMode,
+  PetDictationFormat,
   RoomParticipantRole,
   TeacherNotificationTone,
   isValidRoomCode,
   LAST_STUDY_CODE_STORAGE_KEY
 } from '../utils/mqttCoopRoom';
+import { CatLevel } from '../types';
+import { STUDY_CAT_STAGES, getStudyModeTitle } from '../utils/studyPetSync';
+import { SPEED_CHUNK_OPTIONS, SpeedTextChunkMode } from '../utils/textDictationChunks';
 import { REWARD_GOAL_PRESETS, sanitizeRewardGoalWords } from '../data/quests';
 import { CoopChatMessageItem } from './CatChatMode';
 import { speakRussianText } from '../utils/soundAndEffects';
@@ -66,10 +70,23 @@ interface StudyBarProps {
   onToggleMic: () => void;
   // Teacher actions
   onSendTeacherNotification: (text: string, tone: TeacherNotificationTone, speakAloud: boolean) => void;
-  onSwitchStudentMode: (mode: CoopActiveMode, readingSubMode?: 'words' | 'karaoke') => void;
+  onSwitchStudentMode: (
+    mode: CoopActiveMode,
+    readingSubMode?: 'words' | 'karaoke',
+    petDictationFormat?: PetDictationFormat
+  ) => void;
   onStartStudentRound: () => void;
   onSetStudentRewardGoal?: (goalWords: number) => void;
   defaultRewardGoalWords?: number;
+  // Study Cat Growth & Dictation Sync
+  activeMode?: CoopActiveMode;
+  activePetDictationFormat?: PetDictationFormat;
+  activeTypingDictationFormat?: PetDictationFormat;
+  activeSpeedChunkMode?: SpeedTextChunkMode;
+  onSetTypingDictationFormat?: (format: PetDictationFormat) => void;
+  onSetSpeedChunkMode?: (chunkMode: SpeedTextChunkMode) => void;
+  studentCatDisplayLevel?: CatLevel;
+  onSetStudentCatLevel?: (lvl: CatLevel) => void;
   // Chat with student / teacher
   chatMessages: CoopChatMessageItem[];
   onSendChatMessage: (text: string) => void;
@@ -116,25 +133,6 @@ const QUICK_TEACHER_NOTIFICATIONS: {
   },
 ];
 
-function getModeTitle(mode?: string, readingSubMode?: 'words' | 'karaoke'): string {
-  switch (mode) {
-    case 'classic_pet':
-      return '🐱 Питомец-Котик';
-    case 'speed_text':
-      return '⚡ Скорость текста';
-    case 'word_goal':
-      return '🎯 Марафон слов';
-    case 'letter_sprint':
-      return '🔤 Буквенный спринт';
-    case 'cat_chat':
-      return '💬 Диалог';
-    case 'reading':
-      return readingSubMode === 'karaoke' ? '🎤 Чтение: караоке' : '🗣️ Чтение: слова';
-    default:
-      return '🐱 Тренажёр';
-  }
-}
-
 export const StudyBar: React.FC<StudyBarProps> = ({
   isOpen,
   isPanelCollapsed = false,
@@ -161,6 +159,14 @@ export const StudyBar: React.FC<StudyBarProps> = ({
   onStartStudentRound,
   onSetStudentRewardGoal,
   defaultRewardGoalWords = 200,
+  activeMode,
+  activePetDictationFormat = 'off',
+  activeTypingDictationFormat = 'off',
+  activeSpeedChunkMode = 'sentence',
+  onSetTypingDictationFormat,
+  onSetSpeedChunkMode,
+  studentCatDisplayLevel,
+  onSetStudentCatLevel,
   chatMessages,
   onSendChatMessage,
   activeNotification,
@@ -594,7 +600,14 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                           className="text-[11px] font-bold bg-white/15 px-2.5 py-0.5 rounded-full"
                         >
                           {partner
-                            ? getModeTitle(partner.mode, partner.readingSubMode)
+                            ? getStudyModeTitle(
+                                partner.mode,
+                                partner.readingSubMode,
+                                partner.petDictationFormat,
+                                partner.petActivityType,
+                                partner.typingDictationFormat,
+                                partner.speedDictationChunkMode
+                              )
                             : 'Ожидание ученика'}
                         </span>
                       </div>
@@ -710,31 +723,63 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                           <div className="flex flex-col gap-2.5">
                             {/* Live word / text being typed by student */}
                             <div className="bg-slate-900/75 border border-white/15 rounded-xl p-3">
-                              <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">
-                                Текущее слово / текст на экране у ребёнка:
+                              <div className="text-[10px] font-bold uppercase text-slate-400 mb-1 flex items-center justify-between gap-2">
+                                <span>
+                                  {(partner.mode === 'classic_pet' && partner.petActivityType === 'dictation_free') ||
+                                  ((partner.mode === 'speed_text' || partner.mode === 'word_goal' || partner.mode === 'letter_sprint') &&
+                                    partner.typingDictationFormat === 'free')
+                                    ? 'Свободный диктант (загаданная фраза):'
+                                    : (partner.mode === 'classic_pet' && partner.petActivityType === 'dictation_guided') ||
+                                      ((partner.mode === 'speed_text' || partner.mode === 'word_goal' || partner.mode === 'letter_sprint') &&
+                                        partner.typingDictationFormat === 'guided')
+                                    ? 'Диктант на слух (звёздочки у ученика):'
+                                    : 'Текущее слово / текст на экране у ребёнка:'}
+                                </span>
+                                {partner.petFreeDictationSubmitted &&
+                                  partner.petFreeDictationAccuracy !== undefined && (
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 font-mono text-[10px] font-black">
+                                      {partner.petFreeDictationAccuracy}%
+                                    </span>
+                                  )}
                               </div>
                               {partner.currentTargetWord ? (
-                                <div className="font-mono text-lg sm:text-xl font-black tracking-wider break-words leading-snug">
-                                  {partner.currentTargetWord.slice(0, 100).split('').map((ch, idx) => {
-                                    const typedLen = (partner.currentTypedText || '').length;
-                                    const isDone = idx < typedLen;
-                                    const isCurrent = idx === typedLen;
-                                    return (
-                                      <span
-                                        key={idx}
-                                        className={
-                                          isDone
-                                            ? 'text-emerald-400'
-                                            : isCurrent
-                                            ? 'text-amber-300 underline decoration-2'
-                                            : 'text-slate-400'
-                                        }
-                                      >
-                                        {ch}
+                                (partner.mode === 'classic_pet' && partner.petActivityType === 'dictation_free') ||
+                                ((partner.mode === 'speed_text' || partner.mode === 'word_goal' || partner.mode === 'letter_sprint') &&
+                                  partner.typingDictationFormat === 'free') ? (
+                                  <div className="flex flex-col gap-1.5">
+                                    <div className="font-mono text-base sm:text-lg font-black tracking-wider text-amber-300 break-words leading-snug">
+                                      {partner.currentTargetWord}
+                                    </div>
+                                    <div className="text-xs text-slate-300 font-bold border-t border-white/10 pt-1.5">
+                                      Ученик пишет:{' '}
+                                      <span className="font-mono text-white">
+                                        {partner.petFreeDictationText || '…'}
                                       </span>
-                                    );
-                                  })}
-                                </div>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="font-mono text-lg sm:text-xl font-black tracking-wider break-words leading-snug">
+                                    {partner.currentTargetWord.slice(0, 100).split('').map((ch, idx) => {
+                                      const typedLen = (partner.currentTypedText || '').length;
+                                      const isDone = idx < typedLen;
+                                      const isCurrent = idx === typedLen;
+                                      return (
+                                        <span
+                                          key={idx}
+                                          className={
+                                            isDone
+                                              ? 'text-emerald-400'
+                                              : isCurrent
+                                              ? 'text-amber-300 underline decoration-2'
+                                              : 'text-slate-400'
+                                          }
+                                        >
+                                          {ch}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )
                               ) : (
                                 <div className="text-xs text-slate-300 italic">
                                   Ученик выбирает задание или готовится к старту...
@@ -778,79 +823,264 @@ export const StudyBar: React.FC<StudyBarProps> = ({
                       )}
                     </div>
 
-                    {/* Teacher Remote Mode Switcher for Student (including both Reading modes: Words & Karaoke) */}
-                    <div className="pt-2 border-t border-white/15">
-                      <div className="text-[10px] font-bold uppercase text-emerald-200 mb-1.5">
-                        Переключить режим у ученика / запустить старт:
+                    {/* Teacher Remote Mode Switcher for Student (including Cat Dictation & Reading modes) */}
+                    <div className="pt-2 border-t border-white/15 flex flex-col gap-2">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-emerald-200 mb-1.5">
+                          Переключить режим у ученика / запустить старт:
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {/* Classic Pet Standard */}
+                          {(() => {
+                            const effMode = partner?.mode || activeMode;
+                            const effDict =
+                              partner?.mode === 'classic_pet'
+                                ? partner.petDictationFormat ||
+                                  (partner.petActivityType === 'dictation_guided'
+                                    ? 'guided'
+                                    : partner.petActivityType === 'dictation_free'
+                                    ? 'free'
+                                    : 'off')
+                                : activePetDictationFormat;
+                            const isClassicStandard = effMode === 'classic_pet' && effDict === 'off';
+                            const isDictGuided = effMode === 'classic_pet' && effDict === 'guided';
+                            const isDictFree = effMode === 'classic_pet' && effDict === 'free';
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="teacher-switch-mode-classic_pet"
+                                  onClick={() => onSwitchStudentMode('classic_pet', undefined, 'off')}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                    isClassicStandard
+                                      ? 'bg-emerald-400 text-slate-950 font-black shadow-2xs'
+                                      : 'bg-white/15 hover:bg-white/25 text-white'
+                                  }`}
+                                >
+                                  🐱 Котик
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid="teacher-switch-mode-dictation-guided"
+                                  onClick={() => onSwitchStudentMode('classic_pet', undefined, 'guided')}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                    isDictGuided
+                                      ? 'bg-sky-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                      : 'bg-sky-500/35 hover:bg-sky-500/50 text-sky-100 border border-sky-300/40'
+                                  }`}
+                                  title="Диктант на слух: скрытые буквы звёздочками с подсказками"
+                                >
+                                  🎧 Диктант
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid="teacher-switch-mode-dictation-free"
+                                  onClick={() => onSwitchStudentMode('classic_pet', undefined, 'free')}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                    isDictFree
+                                      ? 'bg-pink-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                      : 'bg-pink-500/35 hover:bg-pink-500/50 text-pink-100 border border-pink-300/40'
+                                  }`}
+                                  title="Свободный диктант на слух: ребёнок пишет как слышит с разбором ошибок"
+                                >
+                                  📝 Своб. диктант
+                                </button>
+                              </>
+                            );
+                          })()}
+
+                          {(
+                            [
+                              { id: 'speed_text', label: '⚡ Текст' },
+                              { id: 'word_goal', label: '🎯 Марафон' },
+                              { id: 'letter_sprint', label: '🔤 Буквы' },
+                            ] as { id: CoopActiveMode; label: string }[]
+                          ).map((m) => {
+                            const isActive = (partner?.mode || activeMode) === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                data-testid={`teacher-switch-mode-${m.id}`}
+                                onClick={() => onSwitchStudentMode(m.id)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                  isActive
+                                    ? 'bg-emerald-400 text-slate-950 font-black shadow-2xs'
+                                    : 'bg-white/15 hover:bg-white/25 text-white'
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            );
+                          })}
+
+                          {/* Reading Mode 1: Words & Syllables */}
+                          <button
+                            type="button"
+                            data-testid="teacher-switch-mode-reading-words"
+                            onClick={() => onSwitchStudentMode('reading', 'words')}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              partner?.mode === 'reading' &&
+                              (partner?.readingSubMode === 'words' || !partner?.readingSubMode)
+                                ? 'bg-teal-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                : 'bg-teal-500/30 hover:bg-teal-500/45 text-teal-100 border border-teal-300/40'
+                            }`}
+                            title="Переключить ученика и учителя в режим Чтение: Слова и слоги"
+                          >
+                            🗣️ Слова
+                          </button>
+
+                          {/* Reading Mode 2: Karaoke Reading */}
+                          <button
+                            type="button"
+                            data-testid="teacher-switch-mode-reading-karaoke"
+                            onClick={() => onSwitchStudentMode('reading', 'karaoke')}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              partner?.mode === 'reading' && partner?.readingSubMode === 'karaoke'
+                                ? 'bg-teal-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                : 'bg-teal-500/30 hover:bg-teal-500/45 text-teal-100 border border-teal-300/40'
+                            }`}
+                            title="Переключить ученика и учителя в режим Чтение: Караоке-истории и свой текст"
+                          >
+                            🎤 Караоке
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="teacher-start-round-btn"
+                            onClick={onStartStudentRound}
+                            className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black transition flex items-center gap-1 cursor-pointer ml-auto"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Старт раунда</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {(
-                          [
-                            { id: 'classic_pet', label: '🐱 Котик' },
-                            { id: 'speed_text', label: '⚡ Текст' },
-                            { id: 'word_goal', label: '🎯 Марафон' },
-                            { id: 'letter_sprint', label: '🔤 Буквы' },
-                          ] as { id: CoopActiveMode; label: string }[]
-                        ).map((m) => {
-                          const isActive = partner?.mode === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              data-testid={`teacher-switch-mode-${m.id}`}
-                              onClick={() => onSwitchStudentMode(m.id)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                                isActive
-                                  ? 'bg-emerald-400 text-slate-950 font-black shadow-2xs'
-                                  : 'bg-white/15 hover:bg-white/25 text-white'
-                              }`}
-                            >
-                              {m.label}
-                            </button>
-                          );
-                        })}
 
-                        {/* Reading Mode 1: Words & Syllables */}
-                        <button
-                          type="button"
-                          data-testid="teacher-switch-mode-reading-words"
-                          onClick={() => onSwitchStudentMode('reading', 'words')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            partner?.mode === 'reading' &&
-                            (partner?.readingSubMode === 'words' || !partner?.readingSubMode)
-                              ? 'bg-teal-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
-                              : 'bg-teal-500/30 hover:bg-teal-500/45 text-teal-100 border border-teal-300/40'
-                          }`}
-                          title="Переключить ученика и учителя в режим Чтение: Слова и слоги"
-                        >
-                          🗣️ Слова
-                        </button>
+                      {/* Teacher Dictation Format & Speed Chunk Controls for Typing Modes (speed_text / word_goal / letter_sprint) */}
+                      {(() => {
+                        const effTypingMode = partner?.mode || activeMode;
+                        const isTypingDictationTarget =
+                          effTypingMode === 'speed_text' ||
+                          effTypingMode === 'word_goal' ||
+                          effTypingMode === 'letter_sprint';
+                        if (!isTypingDictationTarget || !onSetTypingDictationFormat) return null;
+                        return (
+                          <div
+                            data-testid="teacher-typing-dictation-controls"
+                            className="pt-2 border-t border-white/10 flex flex-col gap-1.5"
+                          >
+                            <div className="text-[10px] font-bold uppercase text-sky-200">
+                              🎧 Формат диктанта для выбранного режима:
+                            </div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                data-testid="teacher-typing-dictation-off"
+                                onClick={() => onSetTypingDictationFormat('off')}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                  activeTypingDictationFormat === 'off'
+                                    ? 'bg-emerald-400 text-slate-950 font-black shadow-2xs'
+                                    : 'bg-white/15 hover:bg-white/25 text-white'
+                                }`}
+                              >
+                                Обычный
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="teacher-typing-dictation-guided"
+                                onClick={() => onSetTypingDictationFormat('guided')}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                  activeTypingDictationFormat === 'guided'
+                                    ? 'bg-sky-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                    : 'bg-sky-500/35 hover:bg-sky-500/50 text-sky-100 border border-sky-300/40'
+                                }`}
+                              >
+                                🎧 Диктант
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="teacher-typing-dictation-free"
+                                onClick={() => onSetTypingDictationFormat('free')}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                  activeTypingDictationFormat === 'free'
+                                    ? 'bg-pink-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                    : 'bg-pink-500/35 hover:bg-pink-500/50 text-pink-100 border border-pink-300/40'
+                                }`}
+                              >
+                                📝 Своб. диктант
+                              </button>
 
-                        {/* Reading Mode 2: Karaoke Reading */}
-                        <button
-                          type="button"
-                          data-testid="teacher-switch-mode-reading-karaoke"
-                          onClick={() => onSwitchStudentMode('reading', 'karaoke')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            partner?.mode === 'reading' && partner?.readingSubMode === 'karaoke'
-                              ? 'bg-teal-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
-                              : 'bg-teal-500/30 hover:bg-teal-500/45 text-teal-100 border border-teal-300/40'
-                          }`}
-                          title="Переключить ученика и учителя в режим Чтение: Караоке-истории и свой текст"
-                        >
-                          🎤 Караоке
-                        </button>
+                              {effTypingMode === 'speed_text' &&
+                                activeTypingDictationFormat !== 'off' &&
+                                onSetSpeedChunkMode && (
+                                  <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-white/20 flex-wrap">
+                                    {SPEED_CHUNK_OPTIONS.map((opt) => (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        data-testid={`teacher-speed-chunk-${opt.id}`}
+                                        onClick={() => onSetSpeedChunkMode(opt.id)}
+                                        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                          activeSpeedChunkMode === opt.id
+                                            ? 'bg-amber-300 text-slate-950 font-black shadow-2xs'
+                                            : 'bg-white/10 hover:bg-white/25 text-white/90'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
-                        <button
-                          type="button"
-                          data-testid="teacher-start-round-btn"
-                          onClick={onStartStudentRound}
-                          className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black transition flex items-center gap-1 cursor-pointer ml-auto"
+                      {/* Teacher Cat Growth Stage Picker for Student (any stage at any moment!) */}
+                      {onSetStudentCatLevel && (
+                        <div
+                          data-testid="teacher-cat-stage-picker"
+                          className="pt-2 border-t border-white/10"
                         >
-                          <Play className="w-3 h-3 fill-current" />
-                          <span>Старт раунда</span>
-                        </button>
-                      </div>
+                          <div className="text-[10px] font-bold uppercase text-amber-200 mb-1.5 flex items-center justify-between gap-2">
+                            <span>🐾 Рост котика ученика (сложность слов):</span>
+                            {studentCatDisplayLevel && (
+                              <span className="text-[10px] font-black text-white/85 normal-case">
+                                {STUDY_CAT_STAGES.find((s) => s.id === studentCatDisplayLevel)?.emoji}{' '}
+                                {STUDY_CAT_STAGES.find((s) => s.id === studentCatDisplayLevel)?.shortLabel}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {STUDY_CAT_STAGES.map((stage) => {
+                              const isSelected = studentCatDisplayLevel === stage.id;
+                              return (
+                                <button
+                                  key={stage.id}
+                                  type="button"
+                                  data-testid={`teacher-cat-stage-${stage.id}`}
+                                  onClick={(e) => {
+                                    e.currentTarget.blur();
+                                    onSetStudentCatLevel(stage.id);
+                                  }}
+                                  title={stage.fullLabel}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer flex items-center gap-1 ${
+                                    isSelected
+                                      ? 'bg-amber-300 text-slate-950 font-black shadow-2xs ring-2 ring-white/50'
+                                      : 'bg-white/10 hover:bg-white/25 text-white/90'
+                                  }`}
+                                >
+                                  <span>{stage.emoji}</span>
+                                  <span>{stage.shortLabel}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 

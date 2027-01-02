@@ -14,21 +14,54 @@ import {
   Eye,
   EyeOff,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  Volume2,
+  Lightbulb,
+  List,
+  BookmarkPlus,
+  Trash2,
+  Plus,
+  X
 } from 'lucide-react';
 import { PRESET_STORIES } from '../data/words';
 import { VirtualKeyboard } from './VirtualKeyboard';
+import { DictationModeToolbar } from './DictationModeToolbar';
+import { FreeDictationArena } from './FreeDictationArena';
 import { 
   playCorrectBeep, 
   playErrorTone, 
   playSuccessFanfare, 
-  launchConfetti
+  launchConfetti,
+  speakRussianText
 } from '../utils/soundAndEffects';
-import { ScoreRecord } from '../firebase';
+import {
+  evaluateFreeDictation,
+  DictationEvaluationResult
+} from '../utils/dictationEvaluator';
+import {
+  SpeedTextChunkMode,
+  splitTextIntoDictationChunks,
+  findChunkIndexForOffset,
+  formatSpeedDictationSpeech
+} from '../utils/textDictationChunks';
+import {
+  SavedSpeedText,
+  createSavedSpeedText,
+  loadLocalSavedSpeedTexts,
+  saveLocalSavedSpeedTexts,
+  mergeSavedSpeedTexts,
+  sanitizeSavedSpeedTextList
+} from '../utils/savedSpeedTexts';
+import {
+  ScoreRecord,
+  loadUserSavedSpeedTexts,
+  saveUserSavedSpeedTexts
+} from '../firebase';
 import { User } from 'firebase/auth';
 import {
   CoopPlayerState,
   CoopGameConfig,
+  PetDictationFormat,
   determineCoopWinner
 } from '../utils/mqttCoopRoom';
 
@@ -55,6 +88,11 @@ interface SpeedTextModeProps {
   coopRoundTrigger?: number;
   onPublishCoopConfig?: (config: Partial<CoopGameConfig>, startRound?: boolean) => void;
   onUpdateCoopSelfProgress?: (patch: Partial<CoopPlayerState>) => void;
+  // Dictation props
+  dictationFormat?: PetDictationFormat;
+  onDictationFormatChange?: (format: PetDictationFormat) => void;
+  speedChunkMode?: SpeedTextChunkMode;
+  onSpeedChunkModeChange?: (mode: SpeedTextChunkMode) => void;
 }
 
 // Sanitize custom or preset text so uncommon typographic symbols don't trap the user on tablet/desktop keyboards
@@ -90,7 +128,11 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   coopSharedConfig = null,
   coopRoundTrigger = 0,
   onPublishCoopConfig,
-  onUpdateCoopSelfProgress
+  onUpdateCoopSelfProgress,
+  dictationFormat = 'off',
+  onDictationFormatChange,
+  speedChunkMode = 'sentence',
+  onSpeedChunkModeChange
 }) => {
   const [selectedStoryId, setSelectedStoryId] = useState<string>(PRESET_STORIES[0].id);
   const [targetText, setTargetText] = useState<string>(() => sanitizeTypingText(PRESET_STORIES[0].text));
@@ -101,7 +143,10 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   const [isFinished, setIsFinished] = useState<boolean>(false);
   const [finishedAtTime, setFinishedAtTime] = useState<number | undefined>(undefined);
   const [showCustomModal, setShowCustomModal] = useState<boolean>(false);
+  const [showSavedListModal, setShowSavedListModal] = useState<boolean>(false);
+  const [customTitleDraft, setCustomTitleDraft] = useState<string>('');
   const [customTextDraft, setCustomTextDraft] = useState<string>('');
+  const [savedTexts, setSavedTexts] = useState<SavedSpeedText[]>(() => loadLocalSavedSpeedTexts());
   const [wpm, setWpm] = useState<number>(0);
   const [cpm, setCpm] = useState<number>(0);
   const [accuracy, setAccuracy] = useState<number>(100);
@@ -112,6 +157,11 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   const [isStatsVisible, setIsStatsVisible] = useState<boolean>(true);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
   const [countdownValue, setCountdownValue] = useState<number>(3);
+  // Guided & Free Dictation state
+  const [guidedRevealedIndex, setGuidedRevealedIndex] = useState<number>(0);
+  const [freeChunkIndex, setFreeChunkIndex] = useState<number>(0);
+  const [freeChunkTyped, setFreeChunkTyped] = useState<string>('');
+  const [freeChunkEvaluation, setFreeChunkEvaluation] = useState<DictationEvaluationResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textContainerRef = useRef<HTMLDivElement>(null);
@@ -125,10 +175,69 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
   const appliedConfigIdRef = useRef<string>('');
   const lastStartedRoundAtRef = useRef<number>(0);
   const prevRoundTriggerRef = useRef<number>(coopRoundTrigger);
+  const guidedMissStreakRef = useRef<number>(0);
+  const lastSpokenGuidedChunkRef = useRef<number>(-1);
+  const freeVariantCounterRef = useRef<number>(0);
+  const freePerfectCountRef = useRef<number>(0);
+  const freeAccSumRef = useRef<number>(0);
+  const freeCompletedChunksRef = useRef<number>(0);
+  const prevDictationKeyRef = useRef<string>(`${dictationFormat}:${speedChunkMode}`);
 
   racePhaseRef.current = racePhase;
   typedTextRef.current = typedText;
   errorsCountRef.current = errorsCount;
+
+  const chunks = React.useMemo(
+    () => splitTextIntoDictationChunks(targetText, speedChunkMode),
+    [targetText, speedChunkMode]
+  );
+  const guidedChunkIdx = React.useMemo(
+    () => findChunkIndexForOffset(chunks, typedText.length),
+    [chunks, typedText.length]
+  );
+  const activeGuidedChunk = chunks[guidedChunkIdx] || null;
+  const activeFreeChunk = chunks[freeChunkIndex] || null;
+
+  // Hydrate & merge user's saved custom texts from Firestore when signed in
+  useEffect(() => {
+    if (!user?.uid) return;
+    let cancelled = false;
+    loadUserSavedSpeedTexts(user.uid)
+      .then((cloudRaw) => {
+        if (cancelled) return;
+        const cloudSafe = sanitizeSavedSpeedTextList(cloudRaw);
+        const localSafe = loadLocalSavedSpeedTexts();
+        const merged = mergeSavedSpeedTexts(localSafe, cloudSafe);
+        setSavedTexts(merged);
+        saveLocalSavedSpeedTexts(merged);
+        if (merged.length > cloudSafe.length) {
+          void saveUserSavedSpeedTexts(user.uid, merged).catch(() => {});
+        }
+      })
+      .catch(() => {
+        // Keep local saved texts if cloud fetch fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
+
+  const persistSavedTexts = useCallback(
+    (nextList: SavedSpeedText[]) => {
+      const safe = sanitizeSavedSpeedTextList(nextList);
+      setSavedTexts(safe);
+      saveLocalSavedSpeedTexts(safe);
+      if (user?.uid) {
+        void saveUserSavedSpeedTexts(user.uid, safe).catch(() => {});
+      }
+    },
+    [user?.uid]
+  );
+
+  const activeSavedStory = React.useMemo(
+    () => savedTexts.find((item) => item.id === selectedStoryId) || null,
+    [savedTexts, selectedStoryId]
+  );
 
   // Cleanup countdown interval on unmount
   useEffect(() => {
@@ -168,6 +277,14 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     racePhaseRef.current = 'ready';
     setCountdownValue(3);
     setTargetText(textToUse);
+    setGuidedRevealedIndex(0);
+    guidedMissStreakRef.current = 0;
+    lastSpokenGuidedChunkRef.current = -1;
+    setFreeChunkIndex(0);
+    setFreeChunkTyped('');
+    setFreeChunkEvaluation(null);
+    freeAccSumRef.current = 0;
+    freeCompletedChunksRef.current = 0;
 
     onUpdateCoopSelfProgress?.({
       mode: 'speed_text',
@@ -178,7 +295,12 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       accuracy: 100,
       elapsedSeconds: 0,
       isFinished: false,
-      finishedAt: undefined
+      finishedAt: undefined,
+      typingDictationFormat: dictationFormat,
+      speedDictationChunkMode: speedChunkMode,
+      petFreeDictationText: '',
+      petFreeDictationSubmitted: false,
+      petFreeDictationAccuracy: undefined
     });
 
     if (broadcastToCoop && isCoopRoomActive && isCoopHost) {
@@ -187,12 +309,23 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           mode: 'speed_text',
           speedStoryId: newStoryId || selectedStoryId,
           speedTargetText: textToUse,
-          sprintStartedAt: undefined
+          sprintStartedAt: undefined,
+          typingDictationFormat: dictationFormat,
+          speedDictationChunkMode: speedChunkMode
         },
         false
       );
     }
-  }, [targetText, isCoopRoomActive, isCoopHost, selectedStoryId, onPublishCoopConfig, onUpdateCoopSelfProgress]);
+  }, [targetText, isCoopRoomActive, isCoopHost, selectedStoryId, dictationFormat, speedChunkMode, onPublishCoopConfig, onUpdateCoopSelfProgress]);
+
+  // Reset cleanly when dictation format or chunk granularity changes
+  useEffect(() => {
+    const key = `${dictationFormat}:${speedChunkMode}`;
+    if (key !== prevDictationKeyRef.current) {
+      prevDictationKeyRef.current = key;
+      resetTest(targetText, false, selectedStoryId);
+    }
+  }, [dictationFormat, speedChunkMode, targetText, selectedStoryId, resetTest]);
 
   // Launch 3, 2, 1 countdown and then unlock typing + start timer simultaneously
   const beginCountdown = useCallback((textOverride?: string, storyIdOverride?: string) => {
@@ -241,13 +374,15 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           mode: 'speed_text',
           speedStoryId: selectedStoryId,
           speedTargetText: targetText,
-          sprintStartedAt: startedAt
+          sprintStartedAt: startedAt,
+          typingDictationFormat: dictationFormat,
+          speedDictationChunkMode: speedChunkMode
         },
         true
       );
     }
     beginCountdown(targetText, selectedStoryId);
-  }, [isCoopRoomActive, isCoopHost, selectedStoryId, targetText, onPublishCoopConfig, beginCountdown]);
+  }, [isCoopRoomActive, isCoopHost, selectedStoryId, targetText, dictationFormat, speedChunkMode, onPublishCoopConfig, beginCountdown]);
 
   // Sync when Co-op shared config updates (Guest round start or story selection)
   useEffect(() => {
@@ -293,12 +428,39 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           mode: 'speed_text',
           speedStoryId: selectedStoryId,
           speedTargetText: targetText,
-          sprintStartedAt: undefined
+          sprintStartedAt: undefined,
+          typingDictationFormat: dictationFormat,
+          speedDictationChunkMode: speedChunkMode
         },
         false
       );
     }
   }, [isCoopRoomActive, isCoopHost]);
+
+  // Auto-speak active chunk when racing starts or advances in Guided / Free dictation
+  useEffect(() => {
+    if (racePhase !== 'racing' || isFinished || !soundEnabled || dictationFormat === 'off') return;
+    if (dictationFormat === 'guided') {
+      if (activeGuidedChunk && lastSpokenGuidedChunkRef.current !== guidedChunkIdx) {
+        lastSpokenGuidedChunkRef.current = guidedChunkIdx;
+        speakRussianText(formatSpeedDictationSpeech(activeGuidedChunk.text));
+      }
+    } else if (dictationFormat === 'free') {
+      if (activeFreeChunk && !freeChunkEvaluation) {
+        speakRussianText(formatSpeedDictationSpeech(activeFreeChunk.text));
+      }
+    }
+  }, [
+    racePhase,
+    isFinished,
+    soundEnabled,
+    dictationFormat,
+    guidedChunkIdx,
+    activeGuidedChunk,
+    freeChunkIndex,
+    activeFreeChunk,
+    freeChunkEvaluation
+  ]);
 
   // Handle timer without resetting interval on every typed letter
   useEffect(() => {
@@ -314,10 +476,20 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         setCpm(currentCpm);
         setWpm(currentWpm);
 
-        const totalAttempts = chars + errorsCountRef.current;
-        const acc = totalAttempts > 0 ? Math.round((chars / totalAttempts) * 100) : 100;
-        setAccuracy(acc);
+        if (dictationFormat !== 'free') {
+          const totalAttempts = chars + errorsCountRef.current;
+          const acc = totalAttempts > 0 ? Math.round((chars / totalAttempts) * 100) : 100;
+          setAccuracy(acc);
+        }
 
+        const liveAcc =
+          dictationFormat === 'free'
+            ? freeCompletedChunksRef.current > 0
+              ? Math.round(freeAccSumRef.current / freeCompletedChunksRef.current)
+              : 100
+            : chars + errorsCountRef.current > 0
+            ? Math.round((chars / (chars + errorsCountRef.current)) * 100)
+            : 100;
         const pct = Math.min(100, Math.round((chars / Math.max(1, targetText.length)) * 100));
         onUpdateCoopSelfProgress?.({
           mode: 'speed_text',
@@ -325,9 +497,11 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           wordsCompleted: words,
           wpm: currentWpm,
           cpm: currentCpm,
-          accuracy: acc,
+          accuracy: liveAcc,
           elapsedSeconds: seconds,
-          isFinished: false
+          isFinished: false,
+          typingDictationFormat: dictationFormat,
+          speedDictationChunkMode: speedChunkMode
         });
       };
 
@@ -337,22 +511,22 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [startTime, isFinished, racePhase, targetText.length, onUpdateCoopSelfProgress]);
+  }, [startTime, isFinished, racePhase, targetText.length, dictationFormat, speedChunkMode, onUpdateCoopSelfProgress]);
 
-  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity when racing
+  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity when racing (disabled in dictation)
   useEffect(() => {
     setHintKey(null);
-    if (isFinished || racePhase !== 'racing' || !targetText || showCustomModal) return;
+    if (isFinished || racePhase !== 'racing' || !targetText || showCustomModal || showSavedListModal || dictationFormat !== 'off') return;
     const nextChar = targetText[typedText.length];
     if (nextChar === undefined) return;
     const timer = setTimeout(() => {
       setHintKey(nextChar);
     }, 3000);
     return () => clearTimeout(timer);
-  }, [typedText, targetText, isFinished, racePhase, showCustomModal, hintTimerResetTick]);
+  }, [typedText, targetText, isFinished, racePhase, showCustomModal, showSavedListModal, hintTimerResetTick, dictationFormat]);
 
   // Complete handling
-  const completeTyping = useCallback((finalErrors: number) => {
+  const completeTyping = useCallback((finalErrors: number, overrideAccuracy?: number) => {
     const finishNow = Date.now();
     setIsFinished(true);
     setFinishedAtTime(finishNow);
@@ -364,7 +538,12 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     const finalWpm = Math.round((words / duration) * 60);
     const finalCpm = Math.round((targetText.length / duration) * 60);
     const totalAttempts = targetText.length + finalErrors;
-    const finalAcc = totalAttempts > 0 ? Math.round((targetText.length / totalAttempts) * 100) : 100;
+    const finalAcc =
+      overrideAccuracy !== undefined
+        ? overrideAccuracy
+        : totalAttempts > 0
+        ? Math.round((targetText.length / totalAttempts) * 100)
+        : 100;
 
     setElapsedSeconds(duration);
     setWpm(finalWpm);
@@ -380,16 +559,18 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       accuracy: finalAcc,
       elapsedSeconds: duration,
       isFinished: true,
-      finishedAt: finishNow
+      finishedAt: finishNow,
+      typingDictationFormat: dictationFormat,
+      speedDictationChunkMode: speedChunkMode
     });
 
     if (soundEnabled) playSuccessFanfare();
     launchConfetti();
 
-    const xpEarned = Math.round(words * 2 + finalWpm * 0.5);
+    const xpEarned = Math.round((words * 2 + finalWpm * 0.5) * (dictationFormat !== 'off' ? 1.25 : 1));
     onAddXp(xpEarned);
     onSpeedTextCompleted?.(finalWpm, finalAcc);
-  }, [startTime, targetText, soundEnabled, onAddXp, onSpeedTextCompleted, onUpdateCoopSelfProgress]);
+  }, [startTime, targetText, soundEnabled, dictationFormat, speedChunkMode, onAddXp, onSpeedTextCompleted, onUpdateCoopSelfProgress]);
 
   // Handle key press (only active after 3-2-1 countdown finishes)
   const handleCharInput = useCallback((char: string) => {
@@ -418,6 +599,7 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     if (match) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
+      guidedMissStreakRef.current = 0;
       const nextTyped = currentTyped + expectedChar;
       typedTextRef.current = nextTyped;
       setTypedText(nextTyped);
@@ -454,13 +636,22 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         cpm: liveCpm,
         currentTargetWord: targetText,
         currentTypedText: nextTyped,
-        errorsCount: errorsCountRef.current
+        errorsCount: errorsCountRef.current,
+        typingDictationFormat: dictationFormat,
+        speedDictationChunkMode: speedChunkMode
       });
     } else {
       if (soundEnabled) playErrorTone();
       const nextErr = errorsCountRef.current + 1;
       errorsCountRef.current = nextErr;
       setErrorsCount(nextErr);
+      if (dictationFormat === 'guided') {
+        guidedMissStreakRef.current += 1;
+        if (guidedMissStreakRef.current >= 2) {
+          setGuidedRevealedIndex(prev => Math.max(prev, currentTyped.length + 1));
+          setHintKey(expectedChar);
+        }
+      }
       const totalAttempts = currentTyped.length + nextErr;
       if (totalAttempts > 0) {
         setAccuracy(Math.round((currentTyped.length / totalAttempts) * 100));
@@ -470,23 +661,189 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         errorsCount: nextErr
       });
     }
-  }, [isFinished, startTime, targetText, soundEnabled, completeTyping, onWordCompleted, onUpdateCoopSelfProgress]);
+  }, [isFinished, startTime, targetText, soundEnabled, dictationFormat, speedChunkMode, completeTyping, onWordCompleted, onUpdateCoopSelfProgress]);
+
+  // Reveal next letter button in Guided Dictation
+  const handleRevealGuidedLetter = useCallback(() => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'guided') return;
+    const nextIdx = typedTextRef.current.length;
+    const nextChar = targetText[nextIdx];
+    if (nextChar === undefined) return;
+    setGuidedRevealedIndex(prev => Math.max(prev, nextIdx + 1));
+    setHintKey(nextChar);
+  }, [isFinished, dictationFormat, targetText]);
+
+  // Listen to active chunk
+  const handleListenActiveChunk = useCallback(() => {
+    const chunkText = dictationFormat === 'free' ? activeFreeChunk?.text : activeGuidedChunk?.text;
+    if (chunkText) {
+      speakRussianText(formatSpeedDictationSpeech(chunkText));
+    }
+  }, [dictationFormat, activeFreeChunk, activeGuidedChunk]);
+
+  // Free Dictation handlers
+  const handleFreeCharInput = useCallback((char: string) => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'free' || freeChunkEvaluation) return;
+    if (!startTime) setStartTime(Date.now());
+    if (soundEnabled) playCorrectBeep();
+    setFreeChunkTyped(prev => (prev.length < 220 ? prev + char : prev));
+  }, [isFinished, dictationFormat, freeChunkEvaluation, startTime, soundEnabled]);
+
+  const handleFreeBackspace = useCallback(() => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'free' || freeChunkEvaluation) return;
+    setFreeChunkTyped(prev => prev.slice(0, -1));
+  }, [isFinished, dictationFormat, freeChunkEvaluation]);
+
+  const handleFreeSubmit = useCallback(() => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'free' || freeChunkEvaluation) return;
+    if (!activeFreeChunk || !freeChunkTyped.trim()) return;
+    const variantIdx = freeVariantCounterRef.current;
+    freeVariantCounterRef.current += 1;
+    const result = evaluateFreeDictation(activeFreeChunk.text, freeChunkTyped, variantIdx);
+    setFreeChunkEvaluation(result);
+
+    if (result.isPerfect) {
+      freePerfectCountRef.current += 1;
+      if (soundEnabled) {
+        playSuccessFanfare();
+        if (freePerfectCountRef.current % 4 === 0 && result.spokenFeedback) {
+          speakRussianText(result.spokenFeedback);
+        }
+      }
+    } else {
+      if (soundEnabled) {
+        if (result.isPassed) playSuccessFanfare();
+        else playErrorTone();
+        if (result.spokenFeedback) speakRussianText(result.spokenFeedback);
+      }
+    }
+
+    onUpdateCoopSelfProgress?.({
+      mode: 'speed_text',
+      currentTargetWord: activeFreeChunk.text,
+      currentTypedText: freeChunkTyped,
+      petFreeDictationText: freeChunkTyped,
+      petFreeDictationSubmitted: true,
+      petFreeDictationAccuracy: result.accuracyPercent,
+      typingDictationFormat: 'free',
+      speedDictationChunkMode: speedChunkMode
+    });
+  }, [isFinished, dictationFormat, freeChunkEvaluation, activeFreeChunk, freeChunkTyped, soundEnabled, speedChunkMode, onUpdateCoopSelfProgress]);
+
+  const handleFreeRetry = useCallback(() => {
+    setFreeChunkTyped('');
+    setFreeChunkEvaluation(null);
+    if (soundEnabled && activeFreeChunk) {
+      speakRussianText(formatSpeedDictationSpeech(activeFreeChunk.text));
+    }
+    onUpdateCoopSelfProgress?.({
+      mode: 'speed_text',
+      currentTargetWord: activeFreeChunk?.text || targetText,
+      currentTypedText: '',
+      petFreeDictationText: '',
+      petFreeDictationSubmitted: false,
+      petFreeDictationAccuracy: undefined
+    });
+  }, [soundEnabled, activeFreeChunk, targetText, onUpdateCoopSelfProgress]);
+
+  const handleFreeNext = useCallback(() => {
+    if (!activeFreeChunk) return;
+    const chunkAcc = freeChunkEvaluation?.accuracyPercent ?? 100;
+    freeAccSumRef.current += chunkAcc;
+    freeCompletedChunksRef.current += 1;
+    const avgAcc = Math.round(freeAccSumRef.current / freeCompletedChunksRef.current);
+    setAccuracy(avgAcc);
+
+    const chunkWords = activeFreeChunk.text.trim().split(/\s+/).filter(Boolean);
+    if (chunkWords.length > 0) {
+      onWordCompleted?.(chunkWords.length, activeFreeChunk.text.length);
+    }
+
+    const advancedText = targetText.slice(0, activeFreeChunk.endIndex);
+    typedTextRef.current = advancedText;
+    setTypedText(advancedText);
+
+    const nextIdx = freeChunkIndex + 1;
+    if (nextIdx >= chunks.length) {
+      setFreeChunkTyped('');
+      setFreeChunkEvaluation(null);
+      completeTyping(0, avgAcc);
+      return;
+    }
+
+    setFreeChunkIndex(nextIdx);
+    setFreeChunkTyped('');
+    setFreeChunkEvaluation(null);
+
+    const pct = Math.min(100, Math.round((advancedText.length / Math.max(1, targetText.length)) * 100));
+    const wordsNow = advancedText.trim().split(/\s+/).filter(Boolean).length;
+    onUpdateCoopSelfProgress?.({
+      mode: 'speed_text',
+      progressPercent: pct,
+      wordsCompleted: wordsNow,
+      accuracy: avgAcc,
+      currentTargetWord: chunks[nextIdx]?.text || targetText,
+      currentTypedText: '',
+      petFreeDictationText: '',
+      petFreeDictationSubmitted: false,
+      petFreeDictationAccuracy: undefined,
+      typingDictationFormat: 'free',
+      speedDictationChunkMode: speedChunkMode
+    });
+  }, [
+    activeFreeChunk,
+    freeChunkEvaluation,
+    targetText,
+    freeChunkIndex,
+    chunks,
+    speedChunkMode,
+    onWordCompleted,
+    completeTyping,
+    onUpdateCoopSelfProgress
+  ]);
 
   // Sync current target text and typed text for Teacher Study Mode
   useEffect(() => {
     if (!onUpdateCoopSelfProgress || !targetText) return;
-    onUpdateCoopSelfProgress({
-      mode: 'speed_text',
-      currentTargetWord: targetText,
-      currentTypedText: typedText,
-      errorsCount
-    });
-  }, [targetText, typedText, errorsCount, onUpdateCoopSelfProgress]);
+    if (dictationFormat === 'free') {
+      onUpdateCoopSelfProgress({
+        mode: 'speed_text',
+        currentTargetWord: activeFreeChunk?.text || targetText,
+        currentTypedText: freeChunkTyped,
+        petFreeDictationText: freeChunkTyped,
+        petFreeDictationSubmitted: Boolean(freeChunkEvaluation),
+        petFreeDictationAccuracy: freeChunkEvaluation?.accuracyPercent,
+        typingDictationFormat: dictationFormat,
+        speedDictationChunkMode: speedChunkMode,
+        errorsCount
+      });
+    } else {
+      onUpdateCoopSelfProgress({
+        mode: 'speed_text',
+        currentTargetWord: dictationFormat === 'guided' ? (activeGuidedChunk?.text || targetText) : targetText,
+        currentTypedText: typedText,
+        typingDictationFormat: dictationFormat,
+        speedDictationChunkMode: speedChunkMode,
+        errorsCount
+      });
+    }
+  }, [
+    targetText,
+    typedText,
+    errorsCount,
+    dictationFormat,
+    speedChunkMode,
+    activeFreeChunk,
+    activeGuidedChunk,
+    freeChunkTyped,
+    freeChunkEvaluation,
+    onUpdateCoopSelfProgress
+  ]);
 
   // Physical keyboard listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (showCustomModal) return;
+      if (showCustomModal || showSavedListModal) return;
       const targetEl = e.target as HTMLElement | null;
       const activeEl = document.activeElement as HTMLElement | null;
       if (
@@ -506,9 +863,41 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         return;
       }
 
+      // Alt + 1 replays active dictation chunk
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'Digit1' || e.key === '1')) {
+        if (dictationFormat !== 'off') {
+          e.preventDefault();
+          handleListenActiveChunk();
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
+        if (dictationFormat === 'free' && freeChunkEvaluation) {
+          e.preventDefault();
+          handleFreeRetry();
+          return;
+        }
         resetTest(targetText, isCoopHost, selectedStoryId);
         return;
+      }
+
+      // Free Dictation Enter & Backspace support
+      if (dictationFormat === 'free' && racePhaseRef.current === 'racing' && !isFinished) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (freeChunkEvaluation) {
+            handleFreeNext();
+          } else {
+            handleFreeSubmit();
+          }
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          handleFreeBackspace();
+          return;
+        }
       }
 
       // Prevent Enter from clicking any previously focused button
@@ -525,51 +914,108 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       if (e.key === ' ') {
         e.preventDefault();
         lastKeydownTimeRef.current = Date.now();
-        handleCharInput(' ');
+        if (dictationFormat === 'free') {
+          handleFreeCharInput(' ');
+        } else {
+          handleCharInput(' ');
+        }
         return;
       }
 
       if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         lastKeydownTimeRef.current = Date.now();
-        handleCharInput(e.key);
+        if (dictationFormat === 'free') {
+          handleFreeCharInput(e.key);
+        } else {
+          handleCharInput(e.key);
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCharInput, resetTest, showCustomModal, targetText, isCoopHost, selectedStoryId]);
+  }, [
+    handleCharInput,
+    handleFreeCharInput,
+    handleFreeBackspace,
+    handleFreeSubmit,
+    handleFreeNext,
+    handleFreeRetry,
+    handleListenActiveChunk,
+    dictationFormat,
+    freeChunkEvaluation,
+    isFinished,
+    resetTest,
+    showCustomModal,
+    showSavedListModal,
+    targetText,
+    isCoopHost,
+    selectedStoryId
+  ]);
 
   // Tablet / Android Chrome IME fallback input handler
   const handleTabletInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     e.target.value = '';
-    if (!val || showCustomModal || racePhaseRef.current !== 'racing') return;
+    if (!val || showCustomModal || showSavedListModal || racePhaseRef.current !== 'racing') return;
     if (Date.now() - lastKeydownTimeRef.current < 25) return;
     const lastChar = val[val.length - 1];
     if (lastChar) {
-      handleCharInput(lastChar);
+      if (dictationFormat === 'free') {
+        handleFreeCharInput(lastChar);
+      } else {
+        handleCharInput(lastChar);
+      }
     }
   };
 
-  // Load custom story file
+  // Load custom story file into draft so the user can name & save it or apply right away
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const defaultName = file.name.replace(/\.txt$/i, '').trim();
     const reader = new FileReader();
     reader.onload = (event) => {
       const content = event.target?.result as string;
       if (content && content.trim().length > 0) {
         const sanitized = sanitizeTypingText(content);
         if (sanitized) {
-          setSelectedStoryId('custom');
-          resetTest(sanitized, true, 'custom');
-          setShowCustomModal(false);
-          setCustomTextDraft('');
+          setCustomTextDraft(sanitized);
+          if (!customTitleDraft.trim() && defaultName) {
+            setCustomTitleDraft(defaultName.slice(0, 60));
+          }
         }
       }
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const handleSaveCustomText = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    const created = createSavedSpeedText(customTitleDraft, customTextDraft);
+    if (!created) return;
+    persistSavedTexts([created, ...savedTexts]);
+    setSelectedStoryId(created.id);
+    resetTest(created.text, true, created.id);
+    setShowCustomModal(false);
+    setCustomTitleDraft('');
+    setCustomTextDraft('');
+  };
+
+  const handleSelectSavedText = (item: SavedSpeedText) => {
+    setSelectedStoryId(item.id);
+    resetTest(item.text, true, item.id);
+    setShowSavedListModal(false);
+  };
+
+  const handleDeleteSavedText = (id: string) => {
+    const next = savedTexts.filter((item) => item.id !== id);
+    persistSavedTexts(next);
+    if (selectedStoryId === id) {
+      setSelectedStoryId(PRESET_STORIES[0].id);
+      resetTest(PRESET_STORIES[0].text, true, PRESET_STORIES[0].id);
+    }
   };
 
   // Simple child-friendly stories generator
@@ -615,9 +1061,17 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
     setHasSaved(true);
   };
 
-  const currentChar = !isFinished && racePhase === 'racing' && typedText.length < targetText.length
+  const rawCurrentChar = !isFinished && racePhase === 'racing' && typedText.length < targetText.length
     ? targetText[typedText.length]
     : undefined;
+  const currentChar =
+    dictationFormat === 'off'
+      ? rawCurrentChar
+      : dictationFormat === 'guided' &&
+        rawCurrentChar !== undefined &&
+        (rawCurrentChar === ' ' || typedText.length < guidedRevealedIndex)
+      ? rawCurrentChar
+      : undefined;
 
   const myProgressPct = Math.min(100, Math.round((typedText.length / Math.max(1, targetText.length)) * 100));
   const partnerProgressPct = coopPartner?.progressPercent ?? 0;
@@ -708,6 +1162,26 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
               </button>
             ))}
 
+            {activeSavedStory && (
+              <button
+                type="button"
+                disabled={!canChangeSettings}
+                data-testid="active-saved-story-badge"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowSavedListModal(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border bg-amber-500 text-white border-amber-600 shadow-sm disabled:opacity-60 max-w-[220px]"
+                title={`Выбран твой сохранённый текст: ${activeSavedStory.title}`}
+              >
+                <List className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{activeSavedStory.title}</span>
+              </button>
+            )}
+
             {!canChangeSettings && (
               <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-xl flex items-center gap-1">
                 <Crown className="w-3.5 h-3.5 text-amber-500" />
@@ -734,6 +1208,7 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
 
                 <button
                   type="button"
+                  data-testid="speed-custom-text-btn"
                   onClick={(e) => {
                     e.currentTarget.blur();
                     setShowCustomModal(true);
@@ -742,10 +1217,27 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
                     if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
                   }}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition shadow-sm"
-                  title="Ввести или загрузить свой собственный текст"
+                  title="Ввести, загрузить или сохранить свой текст"
                 >
                   <Upload className="w-3.5 h-3.5 text-emerald-600" />
                   <span>Свой текст</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="speed-saved-list-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setShowSavedListModal(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition shadow-sm cursor-pointer"
+                  title="Открыть список твоих сохранённых текстов"
+                >
+                  <List className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Список{savedTexts.length > 0 ? ` (${savedTexts.length})` : ''}</span>
                 </button>
               </>
             )}
@@ -846,9 +1338,21 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
         </div>
       )}
 
-      {/* Compact Control Strip for restoring collapsed Story Selector & toggling Stats Panel */}
-      <div className="w-full flex items-center justify-between gap-2 px-1">
-        <div>
+      {/* Compact Control Strip: Dictation Icons (🎧 / 📝 + Chunk Mode), Story Restore & Stats Toggle */}
+      <div className="w-full flex items-center justify-between gap-2 px-1 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          {onDictationFormatChange && (
+            <DictationModeToolbar
+              testIdPrefix="speed"
+              dictationFormat={dictationFormat}
+              onChangeFormat={onDictationFormatChange}
+              disabled={!canChangeSettings}
+              showChunkSelector={true}
+              chunkMode={speedChunkMode}
+              onChangeChunkMode={onSpeedChunkModeChange}
+            />
+          )}
+
           {!isFocusMode && isStorySelectorCollapsed && (
             <button
               type="button"
@@ -946,7 +1450,9 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       <div 
         ref={textContainerRef}
         translate="no"
-        className="notranslate w-full bg-white rounded-3xl p-5 sm:p-7 shadow-md border-2 border-slate-200/90 min-h-[170px] relative font-sans text-lg sm:text-xl leading-relaxed select-none overflow-y-auto max-h-[300px]"
+        className={`notranslate w-full bg-white rounded-3xl p-5 sm:p-7 shadow-md border-2 border-slate-200/90 min-h-[170px] relative font-sans text-lg sm:text-xl leading-relaxed select-none ${
+          dictationFormat === 'free' ? '' : 'overflow-y-auto max-h-[300px]'
+        }`}
       >
         {!isFinished && racePhase === 'ready' && (
           <div className="mb-3 p-3 rounded-2xl bg-gradient-to-r from-blue-50 via-indigo-50 to-emerald-50 border border-blue-200 flex flex-wrap items-center justify-between gap-3">
@@ -988,24 +1494,123 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
           </div>
         )}
 
-        <div translate="no" className="notranslate tracking-wide whitespace-pre-wrap break-words font-medium">
-          {targetText.split('').map((char, idx) => {
-            let className = "notranslate transition-colors duration-100 ";
-            if (idx < typedText.length) {
-              className += "text-emerald-600 bg-emerald-50/60 rounded ";
-            } else if (idx === typedText.length) {
-              className += "text-slate-900 bg-amber-200/80 rounded underline decoration-orange-500 decoration-2 underline-offset-4 ";
-            } else {
-              className += "text-slate-400 ";
-            }
+        {/* Guided Dictation Action Header */}
+        {dictationFormat === 'guided' && !isFinished && (
+          <div className="mb-3 flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-2xl bg-sky-50 border border-sky-200">
+            <span className="text-xs sm:text-sm font-black text-sky-900">
+              🎧 Фрагмент {Math.min(chunks.length, guidedChunkIdx + 1)} из {Math.max(1, chunks.length)}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="speed-guided-listen-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleListenActiveChunk();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+                title="Послушать текущий фрагмент (Alt + 1)"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Послушать</span>
+              </button>
+              <button
+                type="button"
+                data-testid="speed-guided-reveal-btn"
+                disabled={racePhase !== 'racing'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleRevealGuidedLetter();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                }}
+                className="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 disabled:opacity-50 text-amber-900 border border-amber-300 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+                title="Открыть следующую скрытую букву"
+              >
+                <Lightbulb className="w-3.5 h-3.5" />
+                <span>Открыть букву</span>
+              </button>
+            </div>
+          </div>
+        )}
 
-            return (
-              <span key={idx} translate="no" className={className}>
-                {char}
+        {/* Free Dictation Mode View */}
+        {dictationFormat === 'free' ? (
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-pink-50 border border-pink-200">
+              <span className="text-xs sm:text-sm font-black text-pink-900">
+                📝 Фрагмент {Math.min(chunks.length, freeChunkIndex + 1)} из {Math.max(1, chunks.length)}
               </span>
-            );
-          })}
-        </div>
+              <span className="text-xs font-bold text-pink-700">
+                Пройдено: {myProgressPct}%
+              </span>
+            </div>
+
+            {typedText && (
+              <div className="w-full px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs sm:text-sm text-emerald-800 font-medium leading-relaxed">
+                {typedText}
+              </div>
+            )}
+
+            {!isFinished && (
+              <FreeDictationArena
+                testIdPrefix="speed"
+                typedText={freeChunkTyped}
+                evaluation={freeChunkEvaluation}
+                onListen={handleListenActiveChunk}
+                onBackspace={handleFreeBackspace}
+                onSubmit={handleFreeSubmit}
+                onRetry={handleFreeRetry}
+                onNext={handleFreeNext}
+                disabled={racePhase !== 'racing'}
+                nextButtonLabel={freeChunkIndex + 1 >= chunks.length ? 'Завершить (Enter)' : 'Дальше (Enter)'}
+                placeholder={
+                  racePhase === 'racing'
+                    ? 'Печатай услышанный фрагмент и жми Enter...'
+                    : 'Нажми «Старт (3, 2, 1)», чтобы услышать фрагмент...'
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <div translate="no" className="notranslate tracking-wide whitespace-pre-wrap break-words font-medium">
+            {targetText.split('').map((char, idx) => {
+              const isGuided = dictationFormat === 'guided';
+              const isInsideActiveChunk =
+                isGuided &&
+                activeGuidedChunk &&
+                idx >= activeGuidedChunk.startIndex &&
+                idx < activeGuidedChunk.endIndex;
+              const isMasked =
+                isGuided &&
+                !isFinished &&
+                idx >= typedText.length &&
+                char !== ' ' &&
+                idx >= guidedRevealedIndex;
+
+              let className = "notranslate transition-colors duration-100 ";
+              if (idx < typedText.length) {
+                className += "text-emerald-600 bg-emerald-50/60 rounded ";
+              } else if (idx === typedText.length) {
+                className += "text-slate-900 bg-amber-200/80 rounded underline decoration-orange-500 decoration-2 underline-offset-4 ";
+              } else if (isInsideActiveChunk) {
+                className += "text-sky-700 bg-sky-50/80 rounded ";
+              } else {
+                className += "text-slate-400 ";
+              }
+
+              return (
+                <span key={idx} translate="no" className={className}>
+                  {isMasked ? '*' : char}
+                </span>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Completion Modal / Banner (includes Co-op Winner & Partner Stats Comparison) */}
@@ -1133,36 +1738,70 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
       {/* Virtual Keyboard */}
       <VirtualKeyboard
         currentExpectedChar={currentChar}
-        hintKey={hintKey}
-        onKeyPress={handleCharInput}
+        hintKey={dictationFormat === 'free' ? null : hintKey}
+        onKeyPress={dictationFormat === 'free' ? handleFreeCharInput : handleCharInput}
         isMobileMode={isMobileMode}
         onToggleMobileMode={onToggleMobileMode}
         kbScale={kbScale}
         onSetKbScale={onSetKbScale}
-        disabled={isFinished || racePhase !== 'racing'}
+        disabled={isFinished || racePhase !== 'racing' || (dictationFormat === 'free' && Boolean(freeChunkEvaluation))}
       />
 
       {/* Custom Text Modal */}
       {showCustomModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div
+          data-testid="speed-custom-text-modal"
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-200">
-            <h3 className="text-xl font-bold text-slate-800 mb-2 flex items-center gap-2">
-              <FileText className="w-5 h-5 text-emerald-600" />
-              Загрузить или ввести свой текст
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Вставь любимую сказку или нажми «Загрузить .txt», чтобы тренировать печать на своих материалах!
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                <FileText className="w-5 h-5 text-emerald-600" />
+                Свой текст
+              </h3>
+              <button
+                type="button"
+                aria-label="Закрыть окно своего текста"
+                onClick={() => setShowCustomModal(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              Вставь текст или загрузи .txt — можно сразу сохранить его в «Список», чтобы не вводить заново!
             </p>
 
-            <textarea
-              rows={5}
-              value={customTextDraft}
-              onChange={(e) => setCustomTextDraft(e.target.value)}
-              placeholder="Вставь сюда текст на русском языке..."
-              className="w-full border-2 border-slate-300 rounded-2xl p-3 text-sm focus:border-emerald-500 focus:outline-none mb-3 font-sans"
-            />
+            <label className="block mb-2.5">
+              <span className="block text-xs font-bold text-slate-600 mb-1">
+                Название текста (для списка)
+              </span>
+              <input
+                type="text"
+                data-testid="custom-text-title-input"
+                maxLength={60}
+                value={customTitleDraft}
+                onChange={(e) => setCustomTitleDraft(e.target.value)}
+                placeholder="Например: Диктант про осень"
+                className="w-full border-2 border-slate-200 rounded-2xl px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none font-sans"
+              />
+            </label>
 
-            <div className="flex justify-between items-center">
+            <label className="block mb-3">
+              <span className="block text-xs font-bold text-slate-600 mb-1">
+                Текст
+              </span>
+              <textarea
+                rows={5}
+                data-testid="custom-text-body-input"
+                value={customTextDraft}
+                onChange={(e) => setCustomTextDraft(e.target.value)}
+                placeholder="Вставь сюда текст на русском языке..."
+                className="w-full border-2 border-slate-300 rounded-2xl p-3 text-sm focus:border-emerald-500 focus:outline-none font-sans"
+              />
+            </label>
+
+            <div className="flex flex-wrap justify-between items-center gap-2">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -1172,11 +1811,11 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
                 <span>Файл .txt</span>
               </button>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCustomModal(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold"
+                  className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold"
                 >
                   Отмена
                 </button>
@@ -1190,17 +1829,148 @@ export const SpeedTextMode: React.FC<SpeedTextModeProps> = ({
                         setSelectedStoryId('custom');
                         resetTest(sanitized, true, 'custom');
                         setShowCustomModal(false);
+                        setCustomTitleDraft('');
                         setCustomTextDraft('');
                       }
                     }
                   }}
                   disabled={!customTextDraft.trim()}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md transition"
+                  className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 disabled:opacity-50 text-emerald-800 rounded-xl text-xs font-bold transition"
                 >
-                  Применить текст
+                  Применить
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-custom-text-btn"
+                  onClick={handleSaveCustomText}
+                  disabled={!customTextDraft.trim()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md transition flex items-center gap-1.5"
+                >
+                  <BookmarkPlus className="w-4 h-4" />
+                  <span>Сохранить в список</span>
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Saved Custom Texts List Modal ("Список") */}
+      {showSavedListModal && (
+        <div
+          data-testid="speed-saved-list-modal"
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-200 flex flex-col max-h-[82vh]">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                <List className="w-5 h-5 text-amber-600" />
+                <span>Мои тексты</span>
+                {savedTexts.length > 0 && (
+                  <span className="text-xs font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                    {savedTexts.length}
+                  </span>
+                )}
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="saved-list-add-btn"
+                  onClick={() => {
+                    setShowSavedListModal(false);
+                    setShowCustomModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 transition shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Добавить</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Закрыть список текстов"
+                  onClick={() => setShowSavedListModal(false)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {savedTexts.length === 0 ? (
+              <div className="py-10 px-4 text-center rounded-2xl bg-slate-50 border border-dashed border-slate-200 flex flex-col items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                  <List className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-bold text-slate-700">
+                  Список пока пуст
+                </div>
+                <p className="text-xs text-slate-500 max-w-xs">
+                  Сохраняй свои диктанты и рассказы, чтобы открывать их в один клик в любой момент.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSavedListModal(false);
+                    setShowCustomModal(true);
+                  }}
+                  className="mt-1 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Добавить первый текст</span>
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-y-auto flex flex-col gap-2 pr-1">
+                {savedTexts.map((item) => {
+                  const isActive = selectedStoryId === item.id;
+                  const wordsCount = item.text.trim().split(/\s+/).filter(Boolean).length;
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`saved-text-row-${item.id}`}
+                      className={`rounded-2xl border p-3 flex items-center justify-between gap-3 transition ${
+                        isActive
+                          ? 'bg-amber-50 border-amber-300 shadow-xs'
+                          : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSavedText(item)}
+                        className="flex-1 text-left min-w-0 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-slate-800 truncate">
+                            {item.title}
+                          </span>
+                          {isActive && (
+                            <span className="shrink-0 text-[10px] font-black uppercase bg-amber-500 text-white px-2 py-0.5 rounded-full">
+                              Выбран
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 truncate mt-0.5">
+                          {item.text}
+                        </p>
+                        <span className="inline-block text-[11px] font-semibold text-slate-400 mt-1">
+                          {wordsCount} слов • {item.text.length} симв.
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`Удалить «${item.title}»`}
+                        onClick={() => handleDeleteSavedText(item.id)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0 cursor-pointer"
+                        title="Удалить из списка"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

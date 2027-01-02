@@ -11,6 +11,17 @@ export const PLAYER_TIMEOUT_MS = 3000;
 
 export type CoopActiveMode = 'classic_pet' | 'speed_text' | 'word_goal' | 'letter_sprint' | 'cat_chat' | 'global_chat' | 'reading';
 export type RoomParticipantRole = 'player' | 'teacher' | 'student';
+export type PetActivityType = 'standard' | 'riddle' | 'math' | 'sport' | 'dictation_guided' | 'dictation_free';
+export type PetDictationFormat = 'off' | 'guided' | 'free';
+export type SpeedTextChunkMode = 'sentence' | 'two_words' | 'one_word';
+
+export interface PetStatsSnapshot {
+  hunger: number;
+  sleep: number;
+  clean: number;
+  happiness: number;
+  intelligence: number;
+}
 
 export interface CoopPlayerState {
   playerId: string;
@@ -37,6 +48,7 @@ export interface CoopPlayerState {
   currentTypedText?: string;
   errorsCount?: number;
   catLevel?: string;
+  catDisplayLevel?: string;
   xp?: number;
   dailyWordsTyped?: number;
   rewardGoalWords?: number;
@@ -48,6 +60,26 @@ export interface CoopPlayerState {
   learnedLettersList?: string;
   recentCompletedWords?: string[];
   isVoiceTalking?: boolean;
+  // Classic Pet & Dictation full live mirror state (Student -> Teacher)
+  petStats?: PetStatsSnapshot;
+  petAction?: string;
+  petCategory?: string;
+  petIsRandomMode?: boolean;
+  petActivityType?: PetActivityType;
+  petDictationFormat?: PetDictationFormat;
+  petMessage?: string;
+  petRiddleHintCount?: number;
+  petRiddleEmoji?: string;
+  petDictationRevealedCount?: number;
+  petWaitingForConfirmation?: boolean;
+  petFreeDictationText?: string;
+  petFreeDictationSubmitted?: boolean;
+  petFreeDictationAccuracy?: number;
+  petHintKey?: string | null;
+  petIsDoubleXp?: boolean;
+  // Shared dictation settings telemetry across SpeedText, WordGoal, LetterSprint
+  typingDictationFormat?: PetDictationFormat;
+  speedDictationChunkMode?: SpeedTextChunkMode;
   // Reading mode live telemetry & Co-op race state
   readingSubMode?: 'words' | 'karaoke';
   readingLang?: 'ru' | 'en';
@@ -70,6 +102,9 @@ export interface CoopGameConfig {
   // SpeedTextMode shared state
   speedStoryId?: string;
   speedTargetText?: string;
+  speedDictationChunkMode?: SpeedTextChunkMode;
+  // Shared dictation format for SpeedText, WordGoal, LetterSprint (Host/Teacher -> Guest/Student)
+  typingDictationFormat?: PetDictationFormat;
   // WordGoalMode shared state
   marathonTargetGoal?: number;
   marathonWordsQueue?: string[];
@@ -80,6 +115,23 @@ export interface CoopGameConfig {
   sprintMinutesLimit?: number;
   sprintSequence?: { letter: string; words: string[] }[];
   sprintStartedAt?: number;
+  // Classic Pet & Dictation shared Study Mode control (Teacher -> Student)
+  petDisplayLevel?: string;
+  petCategory?: string;
+  petIsRandomMode?: boolean;
+  petActivityType?: PetActivityType;
+  petDictationFormat?: PetDictationFormat;
+  petCurrentWord?: string;
+  petMessage?: string;
+  petRiddleQuestion?: string;
+  petRiddleHint?: string;
+  petRiddleEmoji?: string;
+  petRiddleHintCount?: number;
+  petDictationRevealedCount?: number;
+  petSportName?: string;
+  petSportCount?: number;
+  petIsDoubleXp?: boolean;
+  petSyncNonce?: string;
   // ReadingMode shared state
   readingSubMode?: 'words' | 'karaoke';
   readingLang?: 'ru' | 'en';

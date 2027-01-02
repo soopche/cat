@@ -93,6 +93,7 @@ import {
   CoopGameConfig,
   CoopRoomEvent,
   CoopActiveMode,
+  PetDictationFormat,
   RoomParticipantRole,
   TeacherNotificationTone,
   VoiceChunkPacket,
@@ -103,6 +104,15 @@ import {
   loadActiveRoomSession,
   clearActiveRoomSession
 } from './utils/mqttCoopRoom';
+import {
+  createPetSyncNonce,
+  isValidCatLevel,
+  resolveEffectiveStudyCatLevel,
+} from './utils/studyPetSync';
+import {
+  SpeedTextChunkMode,
+  isValidSpeedChunkMode,
+} from './utils/textDictationChunks';
 import { LiveVoiceCommunicator } from './utils/liveVoiceChat';
 import { Play, Pause, StopCircle } from 'lucide-react';
 
@@ -374,6 +384,10 @@ export default function App() {
   const [isReceivingPartnerAudio, setIsReceivingPartnerAudio] = useState<boolean>(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [activeTeacherNotification, setActiveTeacherNotification] = useState<TeacherNotificationBannerItem | null>(null);
+  const [teacherAssignedCatLevel, setTeacherAssignedCatLevel] = useState<CatLevel | null>(null);
+  const [activePetDictationFormat, setActivePetDictationFormat] = useState<PetDictationFormat>('off');
+  const [typingDictationFormat, setTypingDictationFormat] = useState<PetDictationFormat>('off');
+  const [speedDictationChunkMode, setSpeedDictationChunkMode] = useState<SpeedTextChunkMode>('sentence');
   const [globalOnlinePlayers, setGlobalOnlinePlayers] = useState<GlobalLobbyPlayer[]>([]);
   const [globalChatMessages, setGlobalChatMessages] = useState<GlobalLobbyChatMessage[]>([]);
   const [globalLobbyStatus, setGlobalLobbyStatus] = useState<'idle' | 'connecting' | 'connected' | 'disconnected'>('idle');
@@ -393,6 +407,10 @@ export default function App() {
   coopSharedConfigRef.current = coopSharedConfig;
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const typingDictationFormatRef = useRef<PetDictationFormat>(typingDictationFormat);
+  typingDictationFormatRef.current = typingDictationFormat;
+  const speedDictationChunkModeRef = useRef<SpeedTextChunkMode>(speedDictationChunkMode);
+  speedDictationChunkModeRef.current = speedDictationChunkMode;
   const lastAppliedTeacherGoalAtRef = useRef<number>(0);
   const hasRestoredRoomSessionRef = useRef<boolean>(false);
 
@@ -1115,6 +1133,10 @@ export default function App() {
         name: effectiveName,
         role: roomRole,
         catLevel: level,
+        catDisplayLevel:
+          roomRole === 'student'
+            ? teacherAssignedCatLevel ?? displayLevel
+            : displayLevel,
         xp,
         dailyWordsTyped: sessionWordCount,
         rewardGoalWords: sanitizeRewardGoalWords(questCounters.rewardGoalWords),
@@ -1131,6 +1153,8 @@ export default function App() {
     isCoopHost,
     roomRole,
     level,
+    displayLevel,
+    teacherAssignedCatLevel,
     xp,
     sessionWordCount,
     questCounters.rewardGoalWords,
@@ -1181,6 +1205,7 @@ export default function App() {
     setCoopConnectionStatus('idle');
     setCoopPlayers([]);
     setCoopSharedConfig(null);
+    setTeacherAssignedCatLevel(null);
   }, []);
 
   const joinOrCreateCoopRoom = useCallback((code: string, asHost: boolean, role: RoomParticipantRole = 'player') => {
@@ -1193,6 +1218,7 @@ export default function App() {
     setIsReceivingPartnerAudio(false);
     setMicError(null);
     setActiveTeacherNotification(null);
+    setTeacherAssignedCatLevel(null);
 
     if (matchmakingCleanupRef.current) {
       matchmakingCleanupRef.current();
@@ -1256,6 +1282,7 @@ export default function App() {
       sessionWordsTotal: coopSessionWords,
       rewardSecondsTotal: isRewardMode ? rewardSeconds : coopSessionRewardSec,
       catLevel: level,
+      catDisplayLevel: displayLevel,
       xp,
       dailyWordsTyped: sessionWordCount,
       rewardGoalWords: sanitizeRewardGoalWords(questCounters.rewardGoalWords),
@@ -1264,6 +1291,8 @@ export default function App() {
       learnedLettersCount: learnedList.length,
       learnedLettersList: learnedList.join(', '),
       recentCompletedWords,
+      typingDictationFormat: typingDictationFormatRef.current,
+      speedDictationChunkMode: speedDictationChunkModeRef.current,
       isVoiceTalking: false,
       updatedAt: Date.now(),
     };
@@ -1304,6 +1333,22 @@ export default function App() {
         if (ev.type === 'sync_config' || ev.type === 'start_round') {
           setCoopSharedConfig(ev.config);
           coopSharedConfigRef.current = ev.config;
+          if (isValidCatLevel(ev.config.petDisplayLevel)) {
+            setTeacherAssignedCatLevel(ev.config.petDisplayLevel);
+          }
+          if (ev.config.petDictationFormat) {
+            setActivePetDictationFormat(ev.config.petDictationFormat);
+          }
+          if (
+            ev.config.typingDictationFormat === 'off' ||
+            ev.config.typingDictationFormat === 'guided' ||
+            ev.config.typingDictationFormat === 'free'
+          ) {
+            setTypingDictationFormat(ev.config.typingDictationFormat);
+          }
+          if (isValidSpeedChunkMode(ev.config.speedDictationChunkMode)) {
+            setSpeedDictationChunkMode(ev.config.speedDictationChunkMode);
+          }
           if (ev.config.readingSubMode === 'words' || ev.config.readingSubMode === 'karaoke') {
             setRequestedReadingSubMode(ev.config.readingSubMode);
           }
@@ -1312,6 +1357,19 @@ export default function App() {
             manager.updateSelfState({
               mode: ev.config.mode,
               ...(ev.config.readingSubMode ? { readingSubMode: ev.config.readingSubMode } : {}),
+              ...(ev.config.petDictationFormat ? { petDictationFormat: ev.config.petDictationFormat } : {}),
+              ...(ev.config.typingDictationFormat ? { typingDictationFormat: ev.config.typingDictationFormat } : {}),
+              ...(isValidSpeedChunkMode(ev.config.speedDictationChunkMode)
+                ? { speedDictationChunkMode: ev.config.speedDictationChunkMode }
+                : {}),
+              ...(isValidCatLevel(ev.config.petDisplayLevel) ? { catDisplayLevel: ev.config.petDisplayLevel } : {}),
+            });
+          } else if (ev.config.typingDictationFormat || isValidSpeedChunkMode(ev.config.speedDictationChunkMode)) {
+            manager.updateSelfState({
+              ...(ev.config.typingDictationFormat ? { typingDictationFormat: ev.config.typingDictationFormat } : {}),
+              ...(isValidSpeedChunkMode(ev.config.speedDictationChunkMode)
+                ? { speedDictationChunkMode: ev.config.speedDictationChunkMode }
+                : {}),
             });
           }
           if (ev.type === 'start_round') {
@@ -1402,6 +1460,7 @@ export default function App() {
     questCounters.totalWords,
     achievements,
     level,
+    displayLevel,
     xp,
     recentCompletedWords,
     applyRewardGoalWordsLocally,
@@ -1648,8 +1707,84 @@ export default function App() {
     setCurrentMode('classic_pet');
   }, [handleLeaveCoopRoom]);
 
+  const handleSetStudentCatLevel = useCallback(
+    (nextLvl: CatLevel) => {
+      setTeacherAssignedCatLevel(nextLvl);
+      if (roomManagerRef.current && isCoopHostRef.current && roomRoleRef.current === 'teacher') {
+        const targetMode: CoopActiveMode =
+          currentModeRef.current === 'global_chat' ? 'classic_pet' : currentModeRef.current;
+        handlePublishCoopConfig(
+          {
+            mode: targetMode,
+            petDisplayLevel: nextLvl,
+            petCurrentWord: undefined,
+            petSyncNonce: createPetSyncNonce('bar_stage'),
+          },
+          false
+        );
+      }
+    },
+    [handlePublishCoopConfig]
+  );
+
+  const handleSetTypingDictationFormat = useCallback(
+    (nextFmt: PetDictationFormat) => {
+      setTypingDictationFormat(nextFmt);
+      typingDictationFormatRef.current = nextFmt;
+      if (roomManagerRef.current) {
+        roomManagerRef.current.updateSelfState({
+          typingDictationFormat: nextFmt,
+          speedDictationChunkMode: speedDictationChunkModeRef.current,
+        });
+        if (isCoopHostRef.current) {
+          const targetMode: CoopActiveMode =
+            currentModeRef.current === 'global_chat' ? 'speed_text' : currentModeRef.current;
+          handlePublishCoopConfig(
+            {
+              mode: targetMode,
+              typingDictationFormat: nextFmt,
+              speedDictationChunkMode: speedDictationChunkModeRef.current,
+            },
+            false
+          );
+        }
+      }
+    },
+    [handlePublishCoopConfig]
+  );
+
+  const handleSetSpeedChunkMode = useCallback(
+    (nextChunk: SpeedTextChunkMode) => {
+      setSpeedDictationChunkMode(nextChunk);
+      speedDictationChunkModeRef.current = nextChunk;
+      if (roomManagerRef.current) {
+        roomManagerRef.current.updateSelfState({
+          typingDictationFormat: typingDictationFormatRef.current,
+          speedDictationChunkMode: nextChunk,
+        });
+        if (isCoopHostRef.current) {
+          const targetMode: CoopActiveMode =
+            currentModeRef.current === 'global_chat' ? 'speed_text' : currentModeRef.current;
+          handlePublishCoopConfig(
+            {
+              mode: targetMode,
+              typingDictationFormat: typingDictationFormatRef.current,
+              speedDictationChunkMode: nextChunk,
+            },
+            false
+          );
+        }
+      }
+    },
+    [handlePublishCoopConfig]
+  );
+
   const handleSelectMode = useCallback(
-    (nextMode: AppMode, readingSubMode?: 'words' | 'karaoke') => {
+    (
+      nextMode: AppMode,
+      readingSubMode?: 'words' | 'karaoke',
+      petDictationFormat?: PetDictationFormat
+    ) => {
       if (nextMode === 'global_chat') {
         if (currentModeRef.current === 'global_chat') {
           handleExitGlobalChat();
@@ -1672,10 +1807,16 @@ export default function App() {
       if (readingSubMode) {
         setRequestedReadingSubMode(readingSubMode);
       }
+      if (nextMode === 'classic_pet' && petDictationFormat) {
+        setActivePetDictationFormat(petDictationFormat);
+      }
       if (roomManagerRef.current && (nextMode !== 'classic_pet' || roomRoleRef.current !== 'player')) {
         roomManagerRef.current.updateSelfState({
           mode: nextMode,
           ...(nextMode === 'reading' ? { readingSubMode: effectiveSubMode } : {}),
+          ...(nextMode === 'classic_pet' && petDictationFormat
+            ? { petDictationFormat }
+            : {}),
           progressPercent: 0,
           isFinished: false,
         });
@@ -1684,6 +1825,19 @@ export default function App() {
             {
               mode: nextMode,
               ...(nextMode === 'reading' ? { readingSubMode: effectiveSubMode } : {}),
+              ...(nextMode === 'classic_pet' && petDictationFormat
+                ? {
+                    petDictationFormat,
+                    petCurrentWord: undefined,
+                    petSyncNonce: createPetSyncNonce('bar_mode'),
+                  }
+                : {}),
+              ...(nextMode === 'speed_text' || nextMode === 'word_goal' || nextMode === 'letter_sprint'
+                ? {
+                    typingDictationFormat: typingDictationFormatRef.current,
+                    speedDictationChunkMode: speedDictationChunkModeRef.current,
+                  }
+                : {}),
             },
             false
           );
@@ -1806,6 +1960,25 @@ export default function App() {
   );
   const isCoopRoomActive = Boolean(coopRoomCode);
   const isStudyRoomActive = Boolean(coopRoomCode) && (roomRole === 'teacher' || roomRole === 'student');
+  const effectiveClassicDisplayLevel = useMemo(
+    () =>
+      resolveEffectiveStudyCatLevel({
+        isStudyRoomActive,
+        roomRole,
+        ownDisplayLevel: displayLevel,
+        teacherAssignedCatLevel,
+        partnerCatDisplayLevel: coopPartner?.catDisplayLevel,
+        partnerCatLevel: coopPartner?.catLevel,
+      }),
+    [
+      isStudyRoomActive,
+      roomRole,
+      displayLevel,
+      teacherAssignedCatLevel,
+      coopPartner?.catDisplayLevel,
+      coopPartner?.catLevel,
+    ]
+  );
 
   const handleSpeedTextCompleted = useCallback((wpm: number, accuracy: number) => {
     const todayStr = getTodayLocalDateString();
@@ -2369,10 +2542,20 @@ export default function App() {
             micError={micError}
             onToggleMic={handleToggleStudyMic}
             onSendTeacherNotification={handleSendTeacherNotification}
-            onSwitchStudentMode={(mode, readingSubMode) => handleSelectMode(mode, readingSubMode)}
+            onSwitchStudentMode={(mode, readingSubMode, petDictationFormat) =>
+              handleSelectMode(mode, readingSubMode, petDictationFormat)
+            }
             onStartStudentRound={handleStartCoopRoundFromBar}
             onSetStudentRewardGoal={handleSetRewardGoalWords}
             defaultRewardGoalWords={rewardGoalWords}
+            activeMode={currentMode}
+            activePetDictationFormat={activePetDictationFormat}
+            activeTypingDictationFormat={typingDictationFormat}
+            activeSpeedChunkMode={speedDictationChunkMode}
+            onSetTypingDictationFormat={handleSetTypingDictationFormat}
+            onSetSpeedChunkMode={handleSetSpeedChunkMode}
+            studentCatDisplayLevel={effectiveClassicDisplayLevel}
+            onSetStudentCatLevel={handleSetStudentCatLevel}
             chatMessages={coopChatMessages}
             onSendChatMessage={handleSendCoopChatMessage}
             activeNotification={activeTeacherNotification}
@@ -2406,6 +2589,8 @@ export default function App() {
             onFindRandomPlayer={handleFindRandomCoopPlayer}
             onLeaveRoom={handleLeaveCoopRoom}
             onStartCoopRound={handleStartCoopRoundFromBar}
+            activeTypingDictationFormat={typingDictationFormat}
+            activeSpeedChunkMode={speedDictationChunkMode}
           />
 
           {/* Reward Training Notification Banner */}
@@ -2474,7 +2659,7 @@ export default function App() {
                 }}
                 xp={xp}
                 level={level}
-                displayLevel={displayLevel}
+                displayLevel={effectiveClassicDisplayLevel}
                 onAddXp={handleAddXp}
                 wordsTypedCount={wordsTypedCount}
                 onIncrementWordsCount={() => {}}
@@ -2493,7 +2678,12 @@ export default function App() {
                 onClearQuestAnnounce={() => setQuestAnnounceMessage(null)}
                 onUnlockAchievement={unlockAchievement}
                 isStudyRoomActive={isStudyRoomActive}
+                roomRole={roomRole}
+                coopPartner={coopPartner}
+                coopSharedConfig={coopSharedConfig}
+                onPublishCoopConfig={handlePublishCoopConfig}
                 onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+                onDictationFormatChange={setActivePetDictationFormat}
               />
             )}
 
@@ -2520,6 +2710,10 @@ export default function App() {
                 coopRoundTrigger={coopRoundTrigger}
                 onPublishCoopConfig={handlePublishCoopConfig}
                 onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+                dictationFormat={typingDictationFormat}
+                onDictationFormatChange={handleSetTypingDictationFormat}
+                speedChunkMode={speedDictationChunkMode}
+                onSpeedChunkModeChange={handleSetSpeedChunkMode}
               />
             )}
 
@@ -2545,6 +2739,8 @@ export default function App() {
                 coopRoundTrigger={coopRoundTrigger}
                 onPublishCoopConfig={handlePublishCoopConfig}
                 onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+                dictationFormat={typingDictationFormat}
+                onDictationFormatChange={handleSetTypingDictationFormat}
               />
             )}
 
@@ -2572,6 +2768,8 @@ export default function App() {
                 coopRoundTrigger={coopRoundTrigger}
                 onPublishCoopConfig={handlePublishCoopConfig}
                 onUpdateCoopSelfProgress={handleUpdateCoopSelfProgress}
+                dictationFormat={typingDictationFormat}
+                onDictationFormatChange={handleSetTypingDictationFormat}
               />
             )}
 
@@ -2630,7 +2828,7 @@ export default function App() {
                 }
               >
                 <ReadingHubMode
-                  catLevel={displayLevel}
+                  catLevel={effectiveClassicDisplayLevel}
                   stats={stats}
                   onUpdateStats={(updater) => {
                     typedInCurrentSessionRef.current = true;
@@ -2674,9 +2872,15 @@ export default function App() {
         onClose={() => setShowGrowthWardrobe(false)}
         xp={xp}
         level={level}
-        displayLevel={displayLevel}
-        onSelectDisplayLevel={setDisplayLevel}
-        hasUnlockedAllAges={hasUnlockedAllAges}
+        displayLevel={effectiveClassicDisplayLevel}
+        onSelectDisplayLevel={(lvl) => {
+          if (isStudyRoomActive && roomRole === 'teacher') {
+            handleSetStudentCatLevel(lvl);
+          } else {
+            setDisplayLevel(lvl);
+          }
+        }}
+        hasUnlockedAllAges={hasUnlockedAllAges || (isStudyRoomActive && roomRole === 'teacher')}
         onResetProgress={handleResetProgress}
       />
 

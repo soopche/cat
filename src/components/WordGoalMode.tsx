@@ -7,10 +7,13 @@ import {
   Volume2,
   Crown,
   Play,
-  Zap
+  Zap,
+  Lightbulb
 } from 'lucide-react';
 import { WORD_DATABASE, WORD_EMOJIS, formatSyllables, matchesRussianTypedChar, countWordsInPhrase } from '../data/words';
 import { VirtualKeyboard } from './VirtualKeyboard';
+import { DictationModeToolbar } from './DictationModeToolbar';
+import { FreeDictationArena } from './FreeDictationArena';
 import { 
   playCorrectBeep, 
   playErrorTone, 
@@ -18,11 +21,16 @@ import {
   launchConfetti, 
   speakRussianText 
 } from '../utils/soundAndEffects';
+import {
+  evaluateFreeDictation,
+  DictationEvaluationResult
+} from '../utils/dictationEvaluator';
 import { ScoreRecord } from '../firebase';
 import { User } from 'firebase/auth';
 import {
   CoopPlayerState,
   CoopGameConfig,
+  PetDictationFormat,
   determineCoopWinner
 } from '../utils/mqttCoopRoom';
 
@@ -48,6 +56,9 @@ interface WordGoalModeProps {
   coopRoundTrigger?: number;
   onPublishCoopConfig?: (config: Partial<CoopGameConfig>, startRound?: boolean) => void;
   onUpdateCoopSelfProgress?: (patch: Partial<CoopPlayerState>) => void;
+  // Dictation props
+  dictationFormat?: PetDictationFormat;
+  onDictationFormatChange?: (format: PetDictationFormat) => void;
 }
 
 export const WordGoalMode: React.FC<WordGoalModeProps> = ({
@@ -69,7 +80,9 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
   coopSharedConfig = null,
   coopRoundTrigger = 0,
   onPublishCoopConfig,
-  onUpdateCoopSelfProgress
+  onUpdateCoopSelfProgress,
+  dictationFormat = 'off',
+  onDictationFormatChange
 }) => {
   const [targetGoal, setTargetGoal] = useState<number>(50);
   const [customGoalInput, setCustomGoalInput] = useState<string>('50');
@@ -89,6 +102,10 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
   const [hintTimerResetTick, setHintTimerResetTick] = useState<number>(0);
   const [racePhase, setRacePhase] = useState<'ready' | 'countdown' | 'racing'>('ready');
   const [countdownValue, setCountdownValue] = useState<number>(3);
+  // Dictation state
+  const [guidedRevealedCount, setGuidedRevealedCount] = useState<number>(0);
+  const [freeDictationTyped, setFreeDictationTyped] = useState<string>('');
+  const [freeDictationEvaluation, setFreeDictationEvaluation] = useState<DictationEvaluationResult | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -103,6 +120,12 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
   const appliedConfigIdRef = useRef<string>('');
   const lastStartedRoundAtRef = useRef<number>(0);
   const prevRoundTriggerRef = useRef<number>(coopRoundTrigger);
+  const guidedMissStreakRef = useRef<number>(0);
+  const freeVariantCounterRef = useRef<number>(0);
+  const freePerfectCountRef = useRef<number>(0);
+  const freeAccSumRef = useRef<number>(0);
+  const freeCompletedWordsRef = useRef<number>(0);
+  const prevDictationFormatRef = useRef<PetDictationFormat>(dictationFormat);
 
   racePhaseRef.current = racePhase;
   currentWordIndexRef.current = currentWordIndex;
@@ -171,6 +194,12 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
     setRacePhase('ready');
     racePhaseRef.current = 'ready';
     setCountdownValue(3);
+    setGuidedRevealedCount(0);
+    guidedMissStreakRef.current = 0;
+    setFreeDictationTyped('');
+    setFreeDictationEvaluation(null);
+    freeAccSumRef.current = 0;
+    freeCompletedWordsRef.current = 0;
 
     onUpdateCoopSelfProgress?.({
       mode: 'word_goal',
@@ -181,7 +210,11 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
       accuracy: 100,
       elapsedSeconds: 0,
       isFinished: false,
-      finishedAt: undefined
+      finishedAt: undefined,
+      typingDictationFormat: dictationFormat,
+      petFreeDictationText: '',
+      petFreeDictationSubmitted: false,
+      petFreeDictationAccuracy: undefined
     });
 
     if (broadcastToCoop && isCoopRoomActive && isCoopHost) {
@@ -190,14 +223,29 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
           mode: 'word_goal',
           marathonTargetGoal: validatedCount,
           marathonWordsQueue: newQueue,
-          sprintStartedAt: undefined
+          sprintStartedAt: undefined,
+          typingDictationFormat: dictationFormat
         },
         false
       );
     }
 
     return newQueue;
-  }, [isCoopRoomActive, isCoopHost, onPublishCoopConfig, onUpdateCoopSelfProgress]);
+  }, [isCoopRoomActive, isCoopHost, dictationFormat, onPublishCoopConfig, onUpdateCoopSelfProgress]);
+
+  // Reset cleanly when dictation format switches
+  useEffect(() => {
+    if (dictationFormat !== prevDictationFormatRef.current) {
+      prevDictationFormatRef.current = dictationFormat;
+      setGuidedRevealedCount(0);
+      guidedMissStreakRef.current = 0;
+      setFreeDictationTyped('');
+      setFreeDictationEvaluation(null);
+      setTypedChars('');
+      typedCharsRef.current = '';
+      setHintKey(null);
+    }
+  }, [dictationFormat]);
 
   // Launch 3, 2, 1 countdown and then unlock typing + start timer simultaneously
   const beginCountdown = useCallback((goalOverride?: number, queueOverride?: string[]) => {
@@ -250,13 +298,14 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
           mode: 'word_goal',
           marathonTargetGoal: targetGoal,
           marathonWordsQueue: queueForRace,
-          sprintStartedAt: startedAt
+          sprintStartedAt: startedAt,
+          typingDictationFormat: dictationFormat
         },
         true
       );
     }
     beginCountdown(targetGoal, queueForRace);
-  }, [wordsQueue, targetGoal, isCoopRoomActive, isCoopHost, onPublishCoopConfig, beginCountdown]);
+  }, [wordsQueue, targetGoal, isCoopRoomActive, isCoopHost, dictationFormat, onPublishCoopConfig, beginCountdown]);
 
   // Initialize once on mount with 50 words
   useEffect(() => {
@@ -310,7 +359,8 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
             mode: 'word_goal',
             marathonTargetGoal: targetGoal,
             marathonWordsQueue: freshQueue,
-            sprintStartedAt: startedAt
+            sprintStartedAt: startedAt,
+            typingDictationFormat: dictationFormat
           },
           true
         );
@@ -319,7 +369,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
         beginCountdown(coopSharedConfig.marathonTargetGoal, coopSharedConfig.marathonWordsQueue);
       }
     }
-  }, [coopRoundTrigger, isCoopRoomActive, isCoopHost, targetGoal, onPublishCoopConfig, beginCountdown, coopSharedConfig]);
+  }, [coopRoundTrigger, isCoopRoomActive, isCoopHost, targetGoal, dictationFormat, onPublishCoopConfig, beginCountdown, coopSharedConfig]);
 
   // Publish initial host config when entering WordGoalMode as Host
   useEffect(() => {
@@ -329,7 +379,8 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
           mode: 'word_goal',
           marathonTargetGoal: targetGoal,
           marathonWordsQueue: wordsQueue,
-          sprintStartedAt: undefined
+          sprintStartedAt: undefined,
+          typingDictationFormat: dictationFormat
         },
         false
       );
@@ -368,20 +419,27 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
 
   const currentWord = wordsQueue[currentWordIndex] || '';
 
-  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity when racing
+  // Auto-speak current word when racing starts or advances in Guided / Free dictation
+  useEffect(() => {
+    if (racePhase !== 'racing' || isFinished || !soundEnabled || dictationFormat === 'off' || !currentWord) return;
+    if (dictationFormat === 'free' && freeDictationEvaluation) return;
+    speakRussianText(currentWord);
+  }, [racePhase, isFinished, soundEnabled, dictationFormat, currentWord, currentWordIndex]);
+
+  // Automatic yellow key highlight on the virtual keyboard after 3 seconds (3000ms) of inactivity when racing (disabled in dictation)
   useEffect(() => {
     setHintKey(null);
-    if (!currentWord || isFinished || racePhase !== 'racing') return;
+    if (!currentWord || isFinished || racePhase !== 'racing' || dictationFormat !== 'off') return;
     const nextChar = currentWord[typedChars.length];
     if (!nextChar) return;
     const timer = setTimeout(() => {
       setHintKey(nextChar);
     }, 3000);
     return () => clearTimeout(timer);
-  }, [currentWord, currentWordIndex, typedChars, isFinished, racePhase, hintTimerResetTick]);
+  }, [currentWord, currentWordIndex, typedChars, isFinished, racePhase, hintTimerResetTick, dictationFormat]);
 
   // Handle completion
-  const handleFinished = useCallback((finalErrors: number) => {
+  const handleFinished = useCallback((finalErrors: number, overrideAccuracy?: number) => {
     const finishNow = Date.now();
     setIsFinished(true);
     setFinishedAtTime(finishNow);
@@ -394,7 +452,12 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
     const totalChars = wordsQueue.reduce((acc, w) => acc + w.length, 0);
     const finalCpm = Math.round((totalChars / duration) * 60);
     const totalAttempts = totalChars + finalErrors;
-    const finalAcc = totalAttempts > 0 ? Math.round((totalChars / totalAttempts) * 100) : 100;
+    const finalAcc =
+      overrideAccuracy !== undefined
+        ? overrideAccuracy
+        : totalAttempts > 0
+        ? Math.round((totalChars / totalAttempts) * 100)
+        : 100;
 
     setElapsedSeconds(duration);
     setWpm(finalWpm);
@@ -410,37 +473,46 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
       accuracy: finalAcc,
       elapsedSeconds: duration,
       isFinished: true,
-      finishedAt: finishNow
+      finishedAt: finishNow,
+      typingDictationFormat: dictationFormat
     });
 
     if (soundEnabled) playSuccessFanfare();
     launchConfetti();
 
-    const earnedXp = Math.round(targetGoal * 3 + finalWpm);
+    const earnedXp = Math.round((targetGoal * 3 + finalWpm) * (dictationFormat !== 'off' ? 1.25 : 1));
     onAddXp(earnedXp);
     onMarathonCompleted?.(finalWpm, finalAcc, targetGoal);
-  }, [startTime, targetGoal, wordsQueue, soundEnabled, onAddXp, onMarathonCompleted, onUpdateCoopSelfProgress]);
+  }, [startTime, targetGoal, wordsQueue, soundEnabled, dictationFormat, onAddXp, onMarathonCompleted, onUpdateCoopSelfProgress]);
 
   // Advance to next word
-  const nextWord = useCallback(() => {
+  const nextWord = useCallback((overrideFinalAcc?: number) => {
     if (currentWordIndexRef.current + 1 >= targetGoal) {
-      handleFinished(errorsCountRef.current);
+      handleFinished(errorsCountRef.current, overrideFinalAcc);
     } else {
       const nextIdx = currentWordIndexRef.current + 1;
       currentWordIndexRef.current = nextIdx;
       setCurrentWordIndex(nextIdx);
       typedCharsRef.current = '';
       setTypedChars('');
+      setGuidedRevealedCount(0);
+      guidedMissStreakRef.current = 0;
+      setFreeDictationTyped('');
+      setFreeDictationEvaluation(null);
       setHintKey(null);
 
       const pct = Math.min(100, Math.round((nextIdx / Math.max(1, targetGoal)) * 100));
       onUpdateCoopSelfProgress?.({
         mode: 'word_goal',
         progressPercent: pct,
-        wordsCompleted: nextIdx
+        wordsCompleted: nextIdx,
+        typingDictationFormat: dictationFormat,
+        petFreeDictationText: '',
+        petFreeDictationSubmitted: false,
+        petFreeDictationAccuracy: undefined
       });
     }
-  }, [targetGoal, handleFinished, onUpdateCoopSelfProgress]);
+  }, [targetGoal, dictationFormat, handleFinished, onUpdateCoopSelfProgress]);
 
   // Handle character input (only active after 3-2-1 countdown finishes)
   const handleCharInput = useCallback((char: string, keyCode?: string) => {
@@ -457,6 +529,7 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
     if (matchesRussianTypedChar(char, nextExpected, keyCode)) {
       if (soundEnabled) playCorrectBeep();
       setHintKey(null);
+      guidedMissStreakRef.current = 0;
       const newTyped = typedCharsRef.current + nextExpected;
       typedCharsRef.current = newTyped;
       setTypedChars(newTyped);
@@ -472,19 +545,133 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
       const nextErr = errorsCountRef.current + 1;
       errorsCountRef.current = nextErr;
       setErrorsCount(nextErr);
+      if (dictationFormat === 'guided') {
+        guidedMissStreakRef.current += 1;
+        if (guidedMissStreakRef.current >= 2) {
+          setGuidedRevealedCount(prev => Math.max(prev, typedCharsRef.current.length + 1));
+          setHintKey(nextExpected);
+        }
+      }
     }
-  }, [isFinished, currentWord, startTime, soundEnabled, nextWord, onWordCompleted]);
+  }, [isFinished, currentWord, startTime, soundEnabled, dictationFormat, nextWord, onWordCompleted]);
+
+  // Reveal next letter button in Guided Dictation
+  const handleRevealGuidedLetter = useCallback(() => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'guided' || !currentWord) return;
+    const nextIdx = typedCharsRef.current.length;
+    const nextChar = currentWord[nextIdx];
+    if (!nextChar) return;
+    setGuidedRevealedCount(prev => Math.max(prev, nextIdx + 1));
+    setHintKey(nextChar);
+  }, [isFinished, dictationFormat, currentWord]);
+
+  // Free Dictation handlers
+  const handleFreeCharInput = useCallback((char: string) => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'free' || freeDictationEvaluation) return;
+    if (!startTime) setStartTime(Date.now());
+    if (soundEnabled) playCorrectBeep();
+    setFreeDictationTyped(prev => (prev.length < 80 ? prev + char : prev));
+  }, [isFinished, dictationFormat, freeDictationEvaluation, startTime, soundEnabled]);
+
+  const handleFreeBackspace = useCallback(() => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'free' || freeDictationEvaluation) return;
+    setFreeDictationTyped(prev => prev.slice(0, -1));
+  }, [isFinished, dictationFormat, freeDictationEvaluation]);
+
+  const handleFreeSubmit = useCallback(() => {
+    if (isFinished || racePhaseRef.current !== 'racing' || dictationFormat !== 'free' || freeDictationEvaluation) return;
+    if (!currentWord || !freeDictationTyped.trim()) return;
+    const variantIdx = freeVariantCounterRef.current;
+    freeVariantCounterRef.current += 1;
+    const result = evaluateFreeDictation(currentWord, freeDictationTyped, variantIdx);
+    setFreeDictationEvaluation(result);
+
+    if (result.isPerfect) {
+      freePerfectCountRef.current += 1;
+      if (soundEnabled) {
+        playSuccessFanfare();
+        if (freePerfectCountRef.current % 4 === 0 && result.spokenFeedback) {
+          speakRussianText(result.spokenFeedback);
+        }
+      }
+    } else {
+      if (soundEnabled) {
+        if (result.isPassed) playSuccessFanfare();
+        else playErrorTone();
+        if (result.spokenFeedback) speakRussianText(result.spokenFeedback);
+      }
+    }
+
+    onUpdateCoopSelfProgress?.({
+      mode: 'word_goal',
+      currentTargetWord: currentWord,
+      currentTypedText: freeDictationTyped,
+      petFreeDictationText: freeDictationTyped,
+      petFreeDictationSubmitted: true,
+      petFreeDictationAccuracy: result.accuracyPercent,
+      typingDictationFormat: 'free'
+    });
+  }, [isFinished, dictationFormat, freeDictationEvaluation, currentWord, freeDictationTyped, soundEnabled, onUpdateCoopSelfProgress]);
+
+  const handleFreeRetry = useCallback(() => {
+    setFreeDictationTyped('');
+    setFreeDictationEvaluation(null);
+    if (soundEnabled && currentWord) {
+      speakRussianText(currentWord);
+    }
+    onUpdateCoopSelfProgress?.({
+      mode: 'word_goal',
+      currentTargetWord: currentWord,
+      currentTypedText: '',
+      petFreeDictationText: '',
+      petFreeDictationSubmitted: false,
+      petFreeDictationAccuracy: undefined
+    });
+  }, [soundEnabled, currentWord, onUpdateCoopSelfProgress]);
+
+  const handleFreeNext = useCallback(() => {
+    if (!currentWord) return;
+    const wordAcc = freeDictationEvaluation?.accuracyPercent ?? 100;
+    freeAccSumRef.current += wordAcc;
+    freeCompletedWordsRef.current += 1;
+    const avgAcc = Math.round(freeAccSumRef.current / freeCompletedWordsRef.current);
+    setAccuracy(avgAcc);
+    onWordCompleted?.(countWordsInPhrase(currentWord), currentWord.length);
+    nextWord(avgAcc);
+  }, [currentWord, freeDictationEvaluation, onWordCompleted, nextWord]);
 
   // Sync live target word and typed chars for Teacher Study Mode
   useEffect(() => {
     if (!onUpdateCoopSelfProgress || !currentWord) return;
-    onUpdateCoopSelfProgress({
-      mode: 'word_goal',
-      currentTargetWord: currentWord,
-      currentTypedText: typedChars,
-      errorsCount
-    });
-  }, [currentWord, typedChars, errorsCount, onUpdateCoopSelfProgress]);
+    if (dictationFormat === 'free') {
+      onUpdateCoopSelfProgress({
+        mode: 'word_goal',
+        currentTargetWord: currentWord,
+        currentTypedText: freeDictationTyped,
+        petFreeDictationText: freeDictationTyped,
+        petFreeDictationSubmitted: Boolean(freeDictationEvaluation),
+        petFreeDictationAccuracy: freeDictationEvaluation?.accuracyPercent,
+        typingDictationFormat: dictationFormat,
+        errorsCount
+      });
+    } else {
+      onUpdateCoopSelfProgress({
+        mode: 'word_goal',
+        currentTargetWord: currentWord,
+        currentTypedText: typedChars,
+        typingDictationFormat: dictationFormat,
+        errorsCount
+      });
+    }
+  }, [
+    currentWord,
+    typedChars,
+    errorsCount,
+    dictationFormat,
+    freeDictationTyped,
+    freeDictationEvaluation,
+    onUpdateCoopSelfProgress
+  ]);
 
   // Physical keyboard listener: strictly block Enter and Space from triggering focused buttons!
   useEffect(() => {
@@ -519,8 +706,34 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (dictationFormat === 'free' && freeDictationEvaluation) {
+          handleFreeRetry();
+          return;
+        }
         startGoalGame(targetGoal, undefined, isCoopHost);
         return;
+      }
+
+      if (dictationFormat === 'free' && racePhaseRef.current === 'racing' && !isFinished) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (activeEl instanceof HTMLButtonElement) {
+            activeEl.blur();
+          }
+          if (freeDictationEvaluation) {
+            handleFreeNext();
+          } else {
+            handleFreeSubmit();
+          }
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleFreeBackspace();
+          return;
+        }
       }
 
       if (e.key === 'Enter') {
@@ -538,9 +751,14 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
         if (activeEl instanceof HTMLButtonElement) {
           activeEl.blur();
         }
-        if (racePhaseRef.current === 'racing' && currentWord[typedCharsRef.current.length] === ' ') {
-          lastKeydownTimeRef.current = Date.now();
-          handleCharInput(' ');
+        if (racePhaseRef.current === 'racing') {
+          if (dictationFormat === 'free') {
+            lastKeydownTimeRef.current = Date.now();
+            handleFreeCharInput(' ');
+          } else if (currentWord[typedCharsRef.current.length] === ' ') {
+            lastKeydownTimeRef.current = Date.now();
+            handleCharInput(' ');
+          }
         }
         return;
       }
@@ -549,12 +767,30 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
 
       if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         lastKeydownTimeRef.current = Date.now();
-        handleCharInput(e.key, e.code);
+        if (dictationFormat === 'free') {
+          handleFreeCharInput(e.key);
+        } else {
+          handleCharInput(e.key, e.code);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [handleCharInput, startGoalGame, targetGoal, currentWord, isCoopHost]);
+  }, [
+    handleCharInput,
+    handleFreeCharInput,
+    handleFreeBackspace,
+    handleFreeSubmit,
+    handleFreeNext,
+    handleFreeRetry,
+    dictationFormat,
+    freeDictationEvaluation,
+    isFinished,
+    startGoalGame,
+    targetGoal,
+    currentWord,
+    isCoopHost
+  ]);
 
   // Tablet / Android Chrome IME fallback input handler
   const handleTabletInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -564,7 +800,11 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
     if (Date.now() - lastKeydownTimeRef.current < 25) return;
     const lastChar = val[val.length - 1];
     if (lastChar) {
-      handleCharInput(lastChar);
+      if (dictationFormat === 'free') {
+        handleFreeCharInput(lastChar);
+      } else {
+        handleCharInput(lastChar);
+      }
     }
   };
 
@@ -603,7 +843,15 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
   const partnerWordsDone = coopPartner?.wordsCompleted ?? 0;
   const partnerProgressPercent = Math.min(100, Math.round((partnerWordsDone / Math.max(1, targetGoal)) * 100));
 
-  const expectedChar = !isFinished && racePhase === 'racing' && currentWord ? currentWord[typedChars.length] : undefined;
+  const rawExpectedChar = !isFinished && racePhase === 'racing' && currentWord ? currentWord[typedChars.length] : undefined;
+  const expectedChar =
+    dictationFormat === 'off'
+      ? rawExpectedChar
+      : dictationFormat === 'guided' &&
+        rawExpectedChar !== undefined &&
+        (rawExpectedChar === ' ' || typedChars.length < guidedRevealedCount)
+      ? rawExpectedChar
+      : undefined;
   const currentEmoji = WORD_EMOJIS[currentWord] || '🐾';
   const canChangeSettings = !isCoopRoomActive || isCoopHost;
 
@@ -719,24 +967,35 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            startGoalGame(targetGoal, isCoopHost ? undefined : wordsQueue, isCoopHost);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              e.stopPropagation();
-            }
-          }}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 transition text-xs font-bold"
-          title="Сбросить марафон (Esc)"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Сначала</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {onDictationFormatChange && (
+            <DictationModeToolbar
+              testIdPrefix="marathon"
+              dictationFormat={dictationFormat}
+              onChangeFormat={onDictationFormatChange}
+              disabled={!canChangeSettings}
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              startGoalGame(targetGoal, isCoopHost ? undefined : wordsQueue, isCoopHost);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 transition text-xs font-bold"
+            title="Сбросить марафон (Esc)"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Сначала</span>
+          </button>
+        </div>
       </div>
 
       {/* Progress Track: 2 Cats of different colors move towards the Trophy in Co-op! */}
@@ -867,48 +1126,103 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
             </div>
           )}
 
-          <div className="text-4xl sm:text-5xl mb-2 animate-bounce">
-            {currentEmoji}
-          </div>
-
-          {/* Big typed characters */}
-          <div translate="no" className="notranslate flex items-center justify-center gap-1 text-5xl sm:text-6xl font-mono font-black tracking-widest my-2 flex-wrap select-none">
-            {currentWord.split('').map((char, index) => {
-              let colorClass = "text-slate-300 border-b-4 border-transparent";
-              if (index < typedChars.length) {
-                colorClass = "text-emerald-500 border-b-4 border-transparent";
-              } else if (index === typedChars.length) {
-                colorClass = "text-slate-900 border-b-4 border-emerald-500";
+          {dictationFormat === 'free' ? (
+            <FreeDictationArena
+              testIdPrefix="marathon"
+              typedText={freeDictationTyped}
+              evaluation={freeDictationEvaluation}
+              onListen={() => speakRussianText(currentWord)}
+              onBackspace={handleFreeBackspace}
+              onSubmit={handleFreeSubmit}
+              onRetry={handleFreeRetry}
+              onNext={handleFreeNext}
+              disabled={racePhase !== 'racing'}
+              nextButtonLabel={currentWordIndex + 1 >= targetGoal ? 'Завершить (Enter)' : 'Дальше (Enter)'}
+              placeholder={
+                racePhase === 'racing'
+                  ? 'Напиши услышанное слово и жми Enter...'
+                  : 'Нажми «Старт (3, 2, 1)», чтобы услышать слово...'
               }
-              return (
-                <span key={index} translate="no" className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-100`}>
-                  {char === ' ' ? '\u00A0' : char}
-                </span>
-              );
-            })}
-          </div>
+            />
+          ) : (
+            <>
+              {dictationFormat === 'off' ? (
+                <div className="text-4xl sm:text-5xl mb-2 animate-bounce">
+                  {currentEmoji}
+                </div>
+              ) : (
+                <div className="text-xs font-black uppercase tracking-wide text-sky-700 bg-sky-50 border border-sky-200 px-3 py-1 rounded-full mb-2">
+                  🎧 Диктант на слух — слушай слово и печатай!
+                </div>
+              )}
 
-          <div className="flex items-center gap-3 mt-2 flex-wrap justify-center">
-            <span translate="no" className="notranslate text-xs text-slate-400 font-medium">
-              Слоги: <b className="text-slate-600">{formatSyllables(currentWord)}</b>
-            </span>
+              {/* Big typed characters */}
+              <div translate="no" className="notranslate flex items-center justify-center gap-1 text-5xl sm:text-6xl font-mono font-black tracking-widest my-2 flex-wrap select-none">
+                {currentWord.split('').map((char, index) => {
+                  const isMasked =
+                    dictationFormat === 'guided' &&
+                    index >= typedChars.length &&
+                    index >= guidedRevealedCount &&
+                    char !== ' ';
+                  let colorClass = "text-slate-300 border-b-4 border-transparent";
+                  if (index < typedChars.length) {
+                    colorClass = "text-emerald-500 border-b-4 border-transparent";
+                  } else if (index === typedChars.length) {
+                    colorClass = "text-slate-900 border-b-4 border-emerald-500";
+                  }
+                  return (
+                    <span key={index} translate="no" className={`notranslate inline-block px-[1px] ${colorClass} transition-colors duration-100`}>
+                      {isMasked ? '*' : char === ' ' ? '\u00A0' : char}
+                    </span>
+                  );
+                })}
+              </div>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                speakRussianText(currentWord);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
-              }}
-              className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition flex items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer"
-              title="Озвучить слово (Alt + 1)"
-            >
-              <Volume2 className="w-4 h-4 text-emerald-600" />
-              <span>Озвучить слово (Alt + 1)</span>
-            </button>
-          </div>
+              <div className="flex items-center gap-3 mt-2 flex-wrap justify-center">
+                {dictationFormat === 'off' && (
+                  <span translate="no" className="notranslate text-xs text-slate-400 font-medium">
+                    Слоги: <b className="text-slate-600">{formatSyllables(currentWord)}</b>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    speakRussianText(currentWord);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition flex items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer"
+                  title="Озвучить слово (Alt + 1)"
+                >
+                  <Volume2 className="w-4 h-4 text-emerald-600" />
+                  <span>Озвучить слово (Alt + 1)</span>
+                </button>
+
+                {dictationFormat === 'guided' && (
+                  <button
+                    type="button"
+                    data-testid="marathon-guided-reveal-btn"
+                    disabled={racePhase !== 'racing'}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      handleRevealGuidedLetter();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 disabled:opacity-50 text-amber-900 border border-amber-300 transition flex items-center gap-1.5 text-xs font-black shadow-2xs cursor-pointer"
+                    title="Открыть следующую букву"
+                  >
+                    <Lightbulb className="w-4 h-4" />
+                    <span>Открыть букву</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1039,13 +1353,13 @@ export const WordGoalMode: React.FC<WordGoalModeProps> = ({
       {/* Virtual Keyboard */}
       <VirtualKeyboard
         currentExpectedChar={expectedChar}
-        hintKey={hintKey}
-        onKeyPress={handleCharInput}
+        hintKey={dictationFormat === 'free' ? null : hintKey}
+        onKeyPress={dictationFormat === 'free' ? handleFreeCharInput : handleCharInput}
         isMobileMode={isMobileMode}
         onToggleMobileMode={onToggleMobileMode}
         kbScale={kbScale}
         onSetKbScale={onSetKbScale}
-        disabled={isFinished || racePhase !== 'racing'}
+        disabled={isFinished || racePhase !== 'racing' || (dictationFormat === 'free' && Boolean(freeDictationEvaluation))}
       />
     </div>
   );

@@ -113,6 +113,13 @@ export interface ScoreRecord {
   createdAt: string;
 }
 
+export interface SavedSpeedTextDoc {
+  id: string;
+  title: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface UserSyncProfile {
   uid: string;
   displayName: string;
@@ -137,6 +144,7 @@ export interface UserSyncProfile {
   questCounters?: Record<string, number | string>;
   streakDays?: number;
   lastActiveDate?: string;
+  savedSpeedTexts?: SavedSpeedTextDoc[];
   updatedAt: string;
 }
 
@@ -166,6 +174,45 @@ export async function loadUserProfile(uid: string): Promise<UserSyncProfile | nu
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
     return null;
+  }
+}
+
+// Save user's custom Speed Text list to their Firestore profile document
+export async function saveUserSavedSpeedTexts(
+  uid: string,
+  texts: SavedSpeedTextDoc[]
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const path = `users/${uid}`;
+  try {
+    await setDoc(
+      doc(db, 'users', uid),
+      {
+        uid,
+        savedSpeedTexts: texts.slice(0, 50),
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// Load user's custom Speed Text list from their Firestore profile document
+export async function loadUserSavedSpeedTexts(uid: string): Promise<SavedSpeedTextDoc[]> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return [];
+  const path = `users/${uid}`;
+  try {
+    const snapshot = await getDoc(doc(db, 'users', uid));
+    if (snapshot.exists()) {
+      const data = snapshot.data() as UserSyncProfile;
+      return Array.isArray(data.savedSpeedTexts) ? data.savedSpeedTexts : [];
+    }
+    return [];
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+    return [];
   }
 }
 

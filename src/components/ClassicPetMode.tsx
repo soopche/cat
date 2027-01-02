@@ -45,7 +45,14 @@ import {
 import { CatAvatar, getCharacterEnvelopeSrc } from './CatAvatar';
 import { VirtualKeyboard } from './VirtualKeyboard';
 import { PetStats, CatLevel, CatAction, CatLetter } from '../types';
-import { CoopPlayerState } from '../utils/mqttCoopRoom';
+import {
+  CoopGameConfig,
+  CoopPlayerState,
+  PetActivityType,
+  PetDictationFormat,
+  RoomParticipantRole,
+} from '../utils/mqttCoopRoom';
+import { createPetSyncNonce, shouldApplyPartnerPetMirror } from '../utils/studyPetSync';
 import { 
   playCorrectBeep, 
   playErrorTone, 
@@ -91,7 +98,12 @@ interface ClassicPetModeProps {
   onClearQuestAnnounce?: () => void;
   onUnlockAchievement?: (id: string) => void;
   isStudyRoomActive?: boolean;
+  roomRole?: RoomParticipantRole;
+  coopPartner?: CoopPlayerState | null;
+  coopSharedConfig?: CoopGameConfig | null;
+  onPublishCoopConfig?: (partialConfig: Partial<CoopGameConfig>, startRound?: boolean) => void;
   onUpdateCoopSelfProgress?: (patch: Partial<CoopPlayerState>) => void;
+  onDictationFormatChange?: (format: PetDictationFormat) => void;
 }
 
 export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
@@ -118,8 +130,21 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
   onClearQuestAnnounce,
   onUnlockAchievement,
   isStudyRoomActive = false,
-  onUpdateCoopSelfProgress
+  roomRole = 'player',
+  coopPartner = null,
+  coopSharedConfig = null,
+  onPublishCoopConfig,
+  onUpdateCoopSelfProgress,
+  onDictationFormatChange
 }) => {
+  const isStudyTeacher = Boolean(isStudyRoomActive && roomRole === 'teacher');
+  const isStudyStudent = Boolean(isStudyRoomActive && roomRole === 'student');
+  const isMirroringStudent = Boolean(isStudyTeacher && coopPartner && coopPartner.mode === 'classic_pet');
+  const displayedStats: PetStats =
+    isMirroringStudent && coopPartner?.petStats ? coopPartner.petStats : stats;
+  const lastTeacherCommandAtRef = useRef<number>(0);
+  const lastAppliedPetSyncNonceRef = useRef<string | null>(null);
+  const suppressTeacherPublishRef = useRef<boolean>(false);
   const [currentWord, setCurrentWord] = useState<string>('');
   const [currentCategory, setCurrentCategory] = useState<string>('COMMANDS');
   const [currentCategoryIndex, setCurrentCategoryIndex] = useState<number>(0);
@@ -250,11 +275,36 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [showCustomInput]);
 
+  const publishTeacherPetCommand = useCallback(
+    (payload: Partial<CoopGameConfig>) => {
+      if (!isStudyTeacher || !onPublishCoopConfig || suppressTeacherPublishRef.current) return;
+      const nonce = createPetSyncNonce('tpet');
+      lastAppliedPetSyncNonceRef.current = nonce;
+      lastTeacherCommandAtRef.current = Date.now();
+      onPublishCoopConfig(
+        {
+          mode: 'classic_pet',
+          petDisplayLevel: displayLevel,
+          ...payload,
+          petSyncNonce: nonce,
+        },
+        false
+      );
+    },
+    [isStudyTeacher, onPublishCoopConfig, displayLevel]
+  );
+
+  // Keep parent StudyBar aware of active dictation format
+  useEffect(() => {
+    onDictationFormatChange?.(dictationFormat);
+  }, [dictationFormat, onDictationFormatChange]);
+
   // Pick word logic - filters word difficulty strictly by cat appearance (displayLevel)
   const pickWord = useCallback((
     category: string,
     customWord: string | null = null,
-    overrideDictationFormat?: 'off' | 'guided' | 'free'
+    overrideDictationFormat?: 'off' | 'guided' | 'free',
+    options?: { skipPublish?: boolean; forceRandomMode?: boolean }
   ) => {
     const effectiveDictation = overrideDictationFormat ?? dictationFormatRef.current;
     let nextWord = '';
@@ -402,30 +452,47 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setIsQuizMode(false);
     setWaitingForConfirmation(false);
 
+    let nextMessage = "Печатай слово!";
     if (nextActivity === 'dictation_guided') {
-      setMessage("Диктант на слух! Послушай фразу и напечатай по буквам 🎧");
+      nextMessage = "Диктант на слух! Послушай фразу и напечатай по буквам 🎧";
+      setMessage(nextMessage);
       if (catMeowTimerRef.current !== null) {
         window.clearTimeout(catMeowTimerRef.current);
         catMeowTimerRef.current = null;
       }
       stopCatPurr();
-      if (soundEnabled && nextWord) {
+      if (soundEnabled && nextWord && !isMirroringStudent) {
         playCustomOrSpeech(nextWord);
       }
     } else if (nextActivity === 'dictation_free') {
-      setMessage("Свободный диктант! Послушай, напиши как слышишь и нажми Enter 📝");
+      nextMessage = "Свободный диктант! Послушай, напиши как слышишь и нажми Enter 📝";
+      setMessage(nextMessage);
       if (catMeowTimerRef.current !== null) {
         window.clearTimeout(catMeowTimerRef.current);
         catMeowTimerRef.current = null;
       }
       stopCatPurr();
-      if (soundEnabled && nextWord) {
+      if (soundEnabled && nextWord && !isMirroringStudent) {
         playCustomOrSpeech(nextWord);
       }
     } else {
-      setMessage("Печатай слово!");
+      setMessage(nextMessage);
     }
-  }, [displayLevel, soundEnabled, clearDictationSpeechTimer]);
+
+    if (!options?.skipPublish) {
+      publishTeacherPetCommand({
+        petActivityType: nextActivity,
+        petDictationFormat: effectiveDictation,
+        petCategory: customWord ? 'CUSTOM' : (WORD_DATABASE[category] ? category : 'COMMANDS'),
+        petIsRandomMode: options?.forceRandomMode ?? isRandomMode,
+        petCurrentWord: nextWord,
+        petMessage: nextMessage,
+        petRiddleHintCount: 1,
+        petDictationRevealedCount: 0,
+        petIsDoubleXp: false,
+      });
+    }
+  }, [displayLevel, soundEnabled, clearDictationSpeechTimer, isMirroringStudent, publishTeacherPetCommand, isRandomMode]);
 
   // Смена облика/роста котика (включая ручной выбор в гардеробе): мгновенно адаптируем слово под выбранный возраст!
   const prevDisplayLevelRef = useRef(displayLevel);
@@ -435,11 +502,16 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       prevDisplayLevelRef.current = displayLevel;
       prevLevelRef.current = level;
       setRandomWordCounter(0);
+      // In Study Mode: Teacher stage changes are handled cleanly by the StudyBar sync effect (so joining a Student never overwrites their word),
+      // and Student stage changes that arrive with an exact Teacher word must keep that exact word.
+      if (isStudyTeacher || (isStudyStudent && Boolean(coopSharedConfig?.petCurrentWord))) {
+        return;
+      }
       if (currentCategory && currentCategory !== 'CUSTOM') {
-        pickWord(currentCategory);
+        pickWord(currentCategory, null, undefined, { skipPublish: isStudyStudent });
       }
     }
-  }, [displayLevel, level, currentCategory, pickWord]);
+  }, [displayLevel, level, currentCategory, pickWord, isStudyTeacher, isStudyStudent, coopSharedConfig?.petCurrentWord]);
 
   // Dedicated selection helpers ensuring clean state and counter reset
   const selectRandomMode = useCallback(() => {
@@ -451,7 +523,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setIsQuizMode(false);
     setWaitingForConfirmation(false);
     const nextCat = CATEGORY_ORDER[Math.floor(Math.random() * CATEGORY_ORDER.length)];
-    pickWord(nextCat);
+    pickWord(nextCat, null, undefined, { forceRandomMode: true });
   }, [pickWord]);
 
   const selectSingleCategory = useCallback((cat: string) => {
@@ -462,7 +534,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     setIsDoubleXp(false);
     setIsQuizMode(false);
     setWaitingForConfirmation(false);
-    pickWord(cat);
+    pickWord(cat, null, undefined, { forceRandomMode: false });
   }, [pickWord]);
 
   const startDictationMode = useCallback((format: 'guided' | 'free') => {
@@ -491,10 +563,10 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     pickWord(validCat, null, 'off');
   }, [currentCategory, currentCategoryIndex, pickWord, clearDictationSpeechTimer]);
 
-  // Initial load
+  // Initial load (skip publishing when first mounting so Teacher mirrors a joining Student cleanly)
   useEffect(() => {
     if (!currentWord && !waitingForConfirmation) {
-      pickWord('COMMANDS');
+      pickWord('COMMANDS', null, undefined, { skipPublish: true });
     }
   }, [currentWord, waitingForConfirmation, pickWord]);
 
@@ -653,10 +725,23 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       catMeowTimerRef.current = null;
     }
     stopCatPurr();
-    if (soundEnabled) {
+    if (soundEnabled && !isMirroringStudent) {
       speakRussianText(`Загадка! ${riddle.question}`);
     }
-  }, [soundEnabled, clearDictationSpeechTimer]);
+    publishTeacherPetCommand({
+      petActivityType: 'riddle',
+      petDictationFormat: 'off',
+      petCategory: 'RIDDLE',
+      petIsRandomMode: isRandomMode,
+      petCurrentWord: riddle.answer,
+      petMessage: msg,
+      petRiddleQuestion: riddle.question,
+      petRiddleHint: riddle.hint,
+      petRiddleEmoji: riddle.emoji,
+      petRiddleHintCount: 1,
+      petIsDoubleXp: true,
+    });
+  }, [soundEnabled, clearDictationSpeechTimer, isMirroringStudent, publishTeacherPetCommand, isRandomMode]);
 
   // Activity 2: Math (Математика - каждое 8-е слово или по кнопке)
   const triggerMath = useCallback(() => {
@@ -690,10 +775,19 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       catMeowTimerRef.current = null;
     }
     stopCatPurr();
-    if (soundEnabled) {
+    if (soundEnabled && !isMirroringStudent) {
       speakRussianText(`Математика! Сколько будет ${spokenEquation}?`);
     }
-  }, [displayLevel, soundEnabled, clearDictationSpeechTimer]);
+    publishTeacherPetCommand({
+      petActivityType: 'math',
+      petDictationFormat: 'off',
+      petCategory: 'QUIZ',
+      petIsRandomMode: isRandomMode,
+      petCurrentWord: problem.answer,
+      petMessage: msg,
+      petIsDoubleXp: true,
+    });
+  }, [displayLevel, soundEnabled, clearDictationSpeechTimer, isMirroringStudent, publishTeacherPetCommand, isRandomMode]);
 
   // Activity 3: Sport (Спорт - каждое 10-е слово или по кнопке)
   // 5 упражнений: отжимания, приседания, подтягивания, прыжки на месте, кувырки
@@ -743,10 +837,21 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
       catMeowTimerRef.current = null;
     }
     stopCatPurr();
-    if (soundEnabled) {
+    if (soundEnabled && !isMirroringStudent) {
       speakRussianText(phrase);
     }
-  }, [displayLevel, soundEnabled, clearDictationSpeechTimer]);
+    publishTeacherPetCommand({
+      petActivityType: 'sport',
+      petDictationFormat: 'off',
+      petCategory: 'SPORT',
+      petIsRandomMode: isRandomMode,
+      petCurrentWord: sportTarget,
+      petMessage: phrase,
+      petSportName: exercise.name,
+      petSportCount: count,
+      petIsDoubleXp: true,
+    });
+  }, [displayLevel, soundEnabled, clearDictationSpeechTimer, isMirroringStudent, publishTeacherPetCommand, isRandomMode]);
 
   const handleNextWord = useCallback(() => {
     if (!onWordCompleted) {
@@ -1093,13 +1198,22 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     if (currentWord[baseRevealed] === ' ' && nextReveal < currentWord.length) {
       nextReveal += 1;
     }
+    const clampedReveal = Math.min(currentWord.length, nextReveal);
     dictationHintsUsedRef.current += 1;
-    setDictationRevealedCount(Math.min(currentWord.length, nextReveal));
+    setDictationRevealedCount(clampedReveal);
     const letterToType = currentWord[activeTypedLen];
     if (letterToType) {
       setHintKey(letterToType);
     }
-  }, [activityType, waitingForConfirmation, currentWord, dictationRevealedCount]);
+    publishTeacherPetCommand({
+      petActivityType: 'dictation_guided',
+      petDictationFormat: 'guided',
+      petCategory: currentCategory,
+      petIsRandomMode: isRandomMode,
+      petCurrentWord: currentWord,
+      petDictationRevealedCount: clampedReveal,
+    });
+  }, [activityType, waitingForConfirmation, currentWord, dictationRevealedCount, publishTeacherPetCommand, currentCategory, isRandomMode]);
 
   const submitFreeDictation = useCallback(() => {
     if (activityType !== 'dictation_free' || !currentWord) return;
@@ -1221,11 +1335,20 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     freeDictationTextRef.current = '';
     setFreeDictationText('');
     setFreeDictationResult(null);
-    setMessage("Послушай ещё раз и попробуй написать снова! 🎧");
-    if (soundEnabled && currentWord) {
+    const retryMsg = "Послушай ещё раз и попробуй написать снова! 🎧";
+    setMessage(retryMsg);
+    if (soundEnabled && currentWord && !isMirroringStudent) {
       playCustomOrSpeech(currentWord);
     }
-  }, [soundEnabled, currentWord, clearDictationSpeechTimer]);
+    publishTeacherPetCommand({
+      petActivityType: 'dictation_free',
+      petDictationFormat: 'free',
+      petCategory: currentCategory,
+      petIsRandomMode: isRandomMode,
+      petCurrentWord: currentWord,
+      petMessage: retryMsg,
+    });
+  }, [soundEnabled, currentWord, clearDictationSpeechTimer, isMirroringStudent, publishTeacherPetCommand, currentCategory, isRandomMode]);
 
   const handleFreeDictationChar = useCallback((char: string) => {
     if (freeDictationResult || !currentWord) return;
@@ -1333,19 +1456,329 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     }
   }, [isRecording, currentWord, soundEnabled]);
 
-  // Sync live target word and typed letters to Teacher in Study Mode
+  // Sync FULL live Cat Pet & Dictation state from Student to Teacher in Study Mode
   useEffect(() => {
-    if (!onUpdateCoopSelfProgress || !currentWord) return;
-    const pct = Math.min(100, Math.round((typedChars.length / Math.max(1, currentWord.length)) * 100));
+    if (!onUpdateCoopSelfProgress || !currentWord || isStudyTeacher) return;
+    const activeTyped = activityType === 'dictation_free' ? freeDictationText : typedChars;
+    const pct =
+      activityType === 'dictation_free'
+        ? freeDictationResult
+          ? freeDictationResult.accuracyPercent
+          : Math.min(99, Math.round((freeDictationText.length / Math.max(1, currentWord.length)) * 100))
+        : Math.min(100, Math.round((typedChars.length / Math.max(1, currentWord.length)) * 100));
     onUpdateCoopSelfProgress({
       mode: 'classic_pet',
+      catDisplayLevel: displayLevel,
+      petStats: stats,
+      petAction: catAction,
+      petCategory: currentCategory,
+      petIsRandomMode: isRandomMode,
+      petActivityType: activityType,
+      petDictationFormat: dictationFormat,
       currentTargetWord: currentWord,
-      currentTypedText: typedChars,
+      currentTypedText: activeTyped,
+      petMessage: message,
+      petRiddleHintCount: riddleHintCount,
+      petRiddleEmoji: activeRiddle?.emoji,
+      petDictationRevealedCount: dictationRevealedCount,
+      petWaitingForConfirmation: waitingForConfirmation,
+      petFreeDictationText: freeDictationText,
+      petFreeDictationSubmitted: Boolean(freeDictationResult),
+      petFreeDictationAccuracy: freeDictationResult?.accuracyPercent,
+      petHintKey: hintKey,
+      petIsDoubleXp: isDoubleXp,
       progressPercent: pct,
     });
-  }, [currentWord, typedChars, onUpdateCoopSelfProgress]);
+  }, [
+    isStudyTeacher,
+    onUpdateCoopSelfProgress,
+    displayLevel,
+    stats,
+    catAction,
+    currentCategory,
+    isRandomMode,
+    activityType,
+    dictationFormat,
+    currentWord,
+    typedChars,
+    freeDictationText,
+    freeDictationResult,
+    message,
+    riddleHintCount,
+    activeRiddle?.emoji,
+    dictationRevealedCount,
+    waitingForConfirmation,
+    hintKey,
+    isDoubleXp,
+  ]);
 
-  // Physical keyboard & Hotkeys (Alt+1..Alt+4)
+  // Apply Teacher's remote commands on Student AND StudyBar commands (dictation / growth stage) on Teacher
+  useEffect(() => {
+    if (!isStudyRoomActive || !coopSharedConfig || coopSharedConfig.mode !== 'classic_pet') return;
+    const nonce = coopSharedConfig.petSyncNonce;
+    if (!nonce || nonce === lastAppliedPetSyncNonceRef.current) return;
+    lastAppliedPetSyncNonceRef.current = nonce;
+
+    // 1. Teacher triggered a mode / stage switch from StudyBar -> pick a matching word and broadcast exact task to Student
+    if (isStudyTeacher) {
+      if (nonce.startsWith('bar_')) {
+        const requestedFormat = coopSharedConfig.petDictationFormat;
+        if (requestedFormat) {
+          dictationFormatRef.current = requestedFormat;
+          setDictationFormat(requestedFormat);
+        }
+        const safeCat =
+          currentCategory && WORD_DATABASE[currentCategory]
+            ? currentCategory
+            : CATEGORY_ORDER[currentCategoryIndex] || 'COMMANDS';
+        pickWord(safeCat, null, requestedFormat ?? dictationFormatRef.current);
+      }
+      return;
+    }
+
+    // 2. Student receives Teacher's exact ClassicPet / Dictation / Activity command
+    if (isStudyStudent) {
+      const cfg = coopSharedConfig;
+      const incomingFormat: PetDictationFormat = cfg.petDictationFormat ?? 'off';
+      const incomingActivity: PetActivityType =
+        cfg.petActivityType ??
+        (incomingFormat === 'guided'
+          ? 'dictation_guided'
+          : incomingFormat === 'free'
+          ? 'dictation_free'
+          : 'standard');
+
+      // Special mid-word hint bump (Teacher clicked "Открыть букву" for the same word without resetting typed letters)
+      if (
+        cfg.petCurrentWord &&
+        cfg.petCurrentWord === currentWordRef.current &&
+        incomingActivity === activityType &&
+        ((incomingActivity === 'dictation_guided' &&
+          typeof cfg.petDictationRevealedCount === 'number' &&
+          cfg.petDictationRevealedCount > dictationRevealedCount) ||
+          (incomingActivity === 'riddle' &&
+            typeof cfg.petRiddleHintCount === 'number' &&
+            cfg.petRiddleHintCount > riddleHintCount))
+      ) {
+        if (incomingActivity === 'dictation_guided' && typeof cfg.petDictationRevealedCount === 'number') {
+          setDictationRevealedCount(cfg.petDictationRevealedCount);
+          const nextLetter = currentWordRef.current[typedCharsRef.current.length];
+          if (nextLetter) setHintKey(nextLetter);
+        }
+        if (incomingActivity === 'riddle' && typeof cfg.petRiddleHintCount === 'number') {
+          setRiddleHintCount(cfg.petRiddleHintCount);
+        }
+        return;
+      }
+
+      clearDictationSpeechTimer();
+      dictationFormatRef.current = incomingFormat;
+      setDictationFormat(incomingFormat);
+
+      if (typeof cfg.petIsRandomMode === 'boolean') {
+        setIsRandomMode(cfg.petIsRandomMode);
+      }
+
+      if (!cfg.petCurrentWord) {
+        // Teacher switched mode/stage via StudyBar before picking a specific word -> wait or adapt cleanly
+        if (nonce.startsWith('bar_')) {
+          const safeCat =
+            cfg.petCategory && WORD_DATABASE[cfg.petCategory]
+              ? cfg.petCategory
+              : WORD_DATABASE[currentCategory]
+              ? currentCategory
+              : 'COMMANDS';
+          pickWord(safeCat, null, incomingFormat, { skipPublish: true });
+        }
+        return;
+      }
+
+      const nextWord = cfg.petCurrentWord;
+      setActivityType(incomingActivity);
+      setCurrentCategory(cfg.petCategory || 'COMMANDS');
+      setIsDoubleXp(Boolean(cfg.petIsDoubleXp));
+      setIsQuizMode(incomingActivity === 'math');
+
+      if (incomingActivity === 'riddle') {
+        setActiveRiddle({
+          question: cfg.petRiddleQuestion || cfg.petMessage || 'Отгадай загадку!',
+          answer: nextWord,
+          hint: cfg.petRiddleHint || '',
+          emoji: cfg.petRiddleEmoji || '🧩',
+        });
+        setRiddleHintCount(cfg.petRiddleHintCount ?? 1);
+      } else {
+        setActiveRiddle(null);
+        setRiddleHintCount(1);
+      }
+
+      if (incomingActivity === 'sport') {
+        const matchedExercise =
+          SPORT_EXERCISES.find((ex) => ex.name === cfg.petSportName) || SPORT_EXERCISES[0];
+        setActiveSportExercise({
+          name: cfg.petSportName || matchedExercise.name,
+          count: cfg.petSportCount || 10,
+          text: cfg.petMessage || 'Время спорта!',
+          exercise: matchedExercise,
+        });
+      } else {
+        setActiveSportExercise(null);
+      }
+
+      setDictationRevealedCount(cfg.petDictationRevealedCount ?? 0);
+      consecutiveMissesRef.current = 0;
+      dictationHintsUsedRef.current = 0;
+      freeDictationTextRef.current = '';
+      setFreeDictationText('');
+      setFreeDictationResult(null);
+      freeDictationRewardedRef.current = false;
+      currentWordRef.current = nextWord;
+      setCurrentWord(nextWord);
+      typedCharsRef.current = '';
+      setTypedChars('');
+      setHintKey(null);
+      setHintTimerResetTick((t) => t + 1);
+      wordStartTimeRef.current = Date.now();
+      wordHadErrorRef.current = false;
+      setWaitingForConfirmation(false);
+
+      const fallbackMsg =
+        incomingActivity === 'dictation_guided'
+          ? 'Диктант на слух! Послушай фразу и напечатай по буквам 🎧'
+          : incomingActivity === 'dictation_free'
+          ? 'Свободный диктант! Послушай, напиши как слышишь и нажми Enter 📝'
+          : 'Печатай слово!';
+      setMessage(cfg.petMessage || fallbackMsg);
+
+      if (incomingActivity === 'sport') setCatAction('jump');
+      else if (incomingActivity !== 'standard') setCatAction('smart');
+      else setCatAction('idle');
+
+      // Speak prompt aloud on Student's device for dictation, riddles, math, and sport
+      if (soundEnabled) {
+        stopCatPurr();
+        if (incomingActivity === 'dictation_guided' || incomingActivity === 'dictation_free') {
+          playCustomOrSpeech(nextWord);
+        } else if (incomingActivity === 'riddle' && cfg.petRiddleQuestion) {
+          speakRussianText(`Загадка! ${cfg.petRiddleQuestion}`);
+        } else if (incomingActivity === 'math' && cfg.petMessage) {
+          speakRussianText(cfg.petMessage.replace(/\+/g, 'плюс').replace(/-/g, 'минус'));
+        } else if (incomingActivity === 'sport' && cfg.petMessage) {
+          speakRussianText(cfg.petMessage);
+        }
+      }
+    }
+  }, [
+    isStudyRoomActive,
+    isStudyTeacher,
+    isStudyStudent,
+    coopSharedConfig,
+    currentCategory,
+    currentCategoryIndex,
+    activityType,
+    dictationRevealedCount,
+    riddleHintCount,
+    pickWord,
+    clearDictationSpeechTimer,
+    soundEnabled,
+  ]);
+
+  // Real-Time Full Interface Mirror on Teacher's Screen (matches Student's exact screen!)
+  useEffect(() => {
+    if (
+      !shouldApplyPartnerPetMirror({
+        isStudyTeacher,
+        partner: coopPartner,
+        lastTeacherCommandAt: lastTeacherCommandAtRef.current,
+        now: Date.now(),
+        graceWindowMs: 1200,
+      })
+    ) {
+      return;
+    }
+    if (!coopPartner) return;
+
+    suppressTeacherPublishRef.current = true;
+    try {
+      const pActivity: PetActivityType = coopPartner.petActivityType || 'standard';
+      const pFormat: PetDictationFormat =
+        coopPartner.petDictationFormat ||
+        (pActivity === 'dictation_guided'
+          ? 'guided'
+          : pActivity === 'dictation_free'
+          ? 'free'
+          : 'off');
+
+      setActivityType(pActivity);
+      dictationFormatRef.current = pFormat;
+      setDictationFormat(pFormat);
+      if (coopPartner.petCategory) {
+        setCurrentCategory(coopPartner.petCategory);
+      }
+      if (typeof coopPartner.petIsRandomMode === 'boolean') {
+        setIsRandomMode(coopPartner.petIsRandomMode);
+      }
+      if (coopPartner.currentTargetWord) {
+        currentWordRef.current = coopPartner.currentTargetWord;
+        setCurrentWord(coopPartner.currentTargetWord);
+      }
+      if (pActivity === 'dictation_free') {
+        const stuFree = coopPartner.petFreeDictationText ?? coopPartner.currentTypedText ?? '';
+        freeDictationTextRef.current = stuFree;
+        setFreeDictationText(stuFree);
+        if (coopPartner.petFreeDictationSubmitted && coopPartner.currentTargetWord && stuFree.trim()) {
+          setFreeDictationResult(evaluateFreeDictation(coopPartner.currentTargetWord, stuFree, 0));
+        } else {
+          setFreeDictationResult(null);
+        }
+        typedCharsRef.current = '';
+        setTypedChars('');
+      } else {
+        const stuTyped = coopPartner.currentTypedText ?? '';
+        typedCharsRef.current = stuTyped;
+        setTypedChars(stuTyped);
+        setFreeDictationResult(null);
+      }
+      if (coopPartner.petMessage) {
+        setMessage(coopPartner.petMessage);
+      }
+      if (coopPartner.petAction) {
+        setCatAction(coopPartner.petAction as CatAction);
+      }
+      if (typeof coopPartner.petRiddleHintCount === 'number') {
+        setRiddleHintCount(coopPartner.petRiddleHintCount);
+      }
+      if (pActivity === 'riddle' && coopPartner.petRiddleEmoji) {
+        setActiveRiddle((prev) =>
+          prev
+            ? { ...prev, emoji: coopPartner.petRiddleEmoji! }
+            : {
+                question: coopPartner.petMessage || 'Загадка',
+                answer: coopPartner.currentTargetWord || '',
+                hint: '',
+                emoji: coopPartner.petRiddleEmoji!,
+              }
+        );
+      } else if (pActivity !== 'riddle') {
+        setActiveRiddle(null);
+      }
+      if (typeof coopPartner.petDictationRevealedCount === 'number') {
+        setDictationRevealedCount(coopPartner.petDictationRevealedCount);
+      }
+      if (typeof coopPartner.petWaitingForConfirmation === 'boolean') {
+        setWaitingForConfirmation(coopPartner.petWaitingForConfirmation);
+      }
+      if (typeof coopPartner.petIsDoubleXp === 'boolean') {
+        setIsDoubleXp(coopPartner.petIsDoubleXp);
+      }
+      setIsQuizMode(pActivity === 'math');
+      setHintKey(coopPartner.petHintKey ?? null);
+    } finally {
+      suppressTeacherPublishRef.current = false;
+    }
+  }, [isStudyTeacher, coopPartner]);
+
+  // Physical keyboard & Hotkeys (Alt+1..Alt+5)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (showCustomInput || isMailboxOpen) return;
@@ -1418,6 +1851,11 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           setShowCustomInput(true);
           return;
         }
+      }
+
+      // When Teacher is actively mirroring a connected Student, prevent accidental typing on Teacher's keyboard from corrupting Student's mirrored word display
+      if (isMirroringStudent) {
+        return;
       }
 
       if (activityType === 'dictation_free') {
@@ -1497,6 +1935,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
     message, 
     handleRecordToggle,
     isStudyRoomActive,
+    isMirroringStudent,
     activityType,
     freeDictationResult,
     submitFreeDictation,
@@ -1648,8 +2087,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </span>
             <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-500 ${getStatColor(stats.hunger)}`}
-                style={{ width: `${stats.hunger}%` }}
+                className={`h-full transition-all duration-500 ${getStatColor(displayedStats.hunger)}`}
+                style={{ width: `${displayedStats.hunger}%` }}
               />
             </div>
           </div>
@@ -1660,8 +2099,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </span>
             <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-500 ${getStatColor(stats.happiness)}`}
-                style={{ width: `${stats.happiness}%` }}
+                className={`h-full transition-all duration-500 ${getStatColor(displayedStats.happiness)}`}
+                style={{ width: `${displayedStats.happiness}%` }}
               />
             </div>
           </div>
@@ -1672,8 +2111,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </span>
             <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-500 ${getStatColor(stats.sleep)}`}
-                style={{ width: `${stats.sleep}%` }}
+                className={`h-full transition-all duration-500 ${getStatColor(displayedStats.sleep)}`}
+                style={{ width: `${displayedStats.sleep}%` }}
               />
             </div>
           </div>
@@ -1684,8 +2123,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </span>
             <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-500 ${getStatColor(stats.clean)}`}
-                style={{ width: `${stats.clean}%` }}
+                className={`h-full transition-all duration-500 ${getStatColor(displayedStats.clean)}`}
+                style={{ width: `${displayedStats.clean}%` }}
               />
             </div>
           </div>
@@ -1696,8 +2135,8 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
             </span>
             <div className="w-16 sm:w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-500 ${getStatColor(stats.intelligence)}`}
-                style={{ width: `${stats.intelligence}%` }}
+                className={`h-full transition-all duration-500 ${getStatColor(displayedStats.intelligence)}`}
+                style={{ width: `${displayedStats.intelligence}%` }}
               />
             </div>
           </div>
@@ -1709,7 +2148,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
           {/* Cat Avatar */}
           <div className="relative flex items-center justify-center">
             <CatAvatar
-              mood={stats.happiness > 50 ? 'happy' : 'sad'}
+              mood={displayedStats.happiness > 50 ? 'happy' : 'sad'}
               action={catAction}
               stage={displayLevel}
               currentWord={currentWord}
@@ -1919,19 +2358,27 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               {activityType === 'riddle' &&
                 !waitingForConfirmation &&
                 Math.max(riddleHintCount, typedChars.length) < currentWord.length && (
-                  <button
-                    type="button"
-                    data-testid="classic-riddle-hint-btn"
-                    onClick={() =>
-                      setRiddleHintCount((prev) =>
-                        Math.min(currentWord.length, Math.max(prev, typedChars.length) + 1)
-                      )
-                    }
-                    className="px-3 py-1 rounded-full bg-amber-300 hover:bg-amber-400 text-amber-950 border border-amber-400 text-xs font-black transition transform active:scale-95 cursor-pointer shadow-xs"
-                    title="Открыть следующую букву ответа"
-                  >
-                    💡 Открыть букву
-                  </button>
+                    <button
+                      type="button"
+                      data-testid="classic-riddle-hint-btn"
+                      onClick={() => {
+                        const nextHint = Math.min(currentWord.length, Math.max(riddleHintCount, typedChars.length) + 1);
+                        setRiddleHintCount(nextHint);
+                        publishTeacherPetCommand({
+                          petActivityType: 'riddle',
+                          petDictationFormat: 'off',
+                          petCategory: 'RIDDLE',
+                          petIsRandomMode: isRandomMode,
+                          petCurrentWord: currentWord,
+                          petRiddleHintCount: nextHint,
+                          petIsDoubleXp: true,
+                        });
+                      }}
+                      className="px-3 py-1 rounded-full bg-amber-300 hover:bg-amber-400 text-amber-950 border border-amber-400 text-xs font-black transition transform active:scale-95 cursor-pointer shadow-xs"
+                      title="Открыть следующую букву ответа"
+                    >
+                      💡 Открыть букву
+                    </button>
                 )}
             </div>
           )}
@@ -2241,6 +2688,17 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
                   setHintKey(null);
                   setHintTimerResetTick(t => t + 1);
                   setWaitingForConfirmation(false);
+                  publishTeacherPetCommand({
+                    petActivityType: activityType,
+                    petDictationFormat: dictationFormat,
+                    petCategory: currentCategory,
+                    petIsRandomMode: isRandomMode,
+                    petCurrentWord: currentWord,
+                    petMessage: message,
+                    petDictationRevealedCount: 0,
+                    petRiddleHintCount: 1,
+                    petIsDoubleXp: isDoubleXp,
+                  });
                 }}
                 className="p-2.5 rounded-full bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 hover:text-slate-800 transition"
                 title="Написать слово сначала (Alt + 4)"
@@ -2429,7 +2887,7 @@ export const ClassicPetMode: React.FC<ClassicPetModeProps> = ({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (customInputValue.trim()) {
-                  pickWord('CUSTOM', customInputValue.trim());
+                  pickWord('CUSTOM', customInputValue.trim(), undefined, { forceRandomMode: false });
                   setShowCustomInput(false);
                   setCustomInputValue('');
                 }

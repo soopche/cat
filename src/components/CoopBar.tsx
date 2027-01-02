@@ -14,8 +14,13 @@ import {
 } from 'lucide-react';
 import {
   CoopPlayerState,
+  PetDictationFormat,
   isValidRoomCode
 } from '../utils/mqttCoopRoom';
+import {
+  SpeedTextChunkMode,
+  getDictationBadgeLabel
+} from '../utils/textDictationChunks';
 
 interface CoopBarProps {
   isOpen: boolean;
@@ -35,6 +40,8 @@ interface CoopBarProps {
   onFindRandomPlayer: () => void;
   onLeaveRoom: () => void;
   onStartCoopRound: () => void;
+  activeTypingDictationFormat?: PetDictationFormat;
+  activeSpeedChunkMode?: SpeedTextChunkMode;
 }
 
 export const CoopBar: React.FC<CoopBarProps> = ({
@@ -55,6 +62,8 @@ export const CoopBar: React.FC<CoopBarProps> = ({
   onFindRandomPlayer,
   onLeaveRoom,
   onStartCoopRound,
+  activeTypingDictationFormat = 'off',
+  activeSpeedChunkMode = 'sentence',
 }) => {
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
 
@@ -83,7 +92,18 @@ export const CoopBar: React.FC<CoopBarProps> = ({
     }
   };
 
-  const activeModeLabel = getCoopModeLabel(selfPlayer?.mode || partner?.mode);
+  const activeCoopMode = selfPlayer?.mode || partner?.mode;
+  const activeModeLabel = getCoopModeLabel(activeCoopMode);
+  const isTypingDictationMode =
+    activeCoopMode === 'speed_text' ||
+    activeCoopMode === 'word_goal' ||
+    activeCoopMode === 'letter_sprint';
+  const activeDictationBadge = isTypingDictationMode
+    ? getDictationBadgeLabel(
+        activeTypingDictationFormat,
+        activeCoopMode === 'speed_text' ? activeSpeedChunkMode : undefined
+      )
+    : null;
 
   const formatClock = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -218,6 +238,19 @@ export const CoopBar: React.FC<CoopBarProps> = ({
             >
               Режим: {activeModeLabel}
             </span>
+
+            {activeDictationBadge && (
+              <span
+                data-testid="coop-dictation-badge"
+                className={`text-[11px] font-black px-2.5 py-1 rounded-xl border ${
+                  activeTypingDictationFormat === 'guided'
+                    ? 'bg-sky-400/25 border-sky-200/60 text-sky-100'
+                    : 'bg-pink-400/25 border-pink-200/60 text-pink-100'
+                }`}
+              >
+                {activeDictationBadge}
+              </span>
+            )}
 
             {isHost && (
               <button

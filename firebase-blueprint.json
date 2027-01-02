@@ -11,6 +11,19 @@
         "xp": { "type": "number" },
         "level": { "type": "string" },
         "wordsTypedCount": { "type": "number" },
+        "savedSpeedTexts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string", "maxLength": 60 },
+              "text": { "type": "string", "maxLength": 1500 },
+              "createdAt": { "type": "string" }
+            },
+            "required": ["id", "title", "text", "createdAt"]
+          }
+        },
         "updatedAt": { "type": "string" }
       },
       "required": ["uid", "displayName"]
